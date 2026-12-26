@@ -27,7 +27,7 @@ See what a drive has
 \fBinspect\fR
 .TP
 Publish it, see it, withdraw it
-\fBstart\fR, \fBserve\fR, \fBstatus\fR, \fBcleanup\fR
+\fBstart\fR, \fBserve\fR, \fBstatus\fR, \fBstop\fR, \fBcleanup\fR
 .TP
 Say what programs run
 \fBaction add\fR, \fBaction list\fR, \fBaction remove\fR
@@ -42,11 +42,14 @@ Ask for the version and features
 .PP
 .RS 4
 .nf
-boundvault seal [\-\-source DIR] [\-\-key FILE] [\-\-dry\-run] [\-\-json] MOUNTPOINT
+boundvault seal [\-\-source DIR] [\-\-key FILE] [\-\-dry\-run] [\-\-expect SERIAL:UUID]
+                [\-\-json [\-\-progress]] MOUNTPOINT...
 .fi
 .RE
 .PP
 Encrypts what the source folder lists for this drive, signs it, writes it and reads it back. It first shows what the drive will carry, by name.
+.PP
+With several mount points the drives are sealed one after another, and each passphrase is asked for once, for all of them. All drives are checked first: if one is refused, none is sealed, and the others get \fBnot\-done\fR. If a drive fails later, the next ones are sealed all the same. A signing key on a hardware token asks for every drive.
 .TP
 \fB\-\-source DIR\fR
 The source folder. Default: \fBsource\fR in \fB[seal]\fR of the configuration.
@@ -57,8 +60,16 @@ The SSH signing key. Default: \fBkey\fR in \fB[seal]\fR.
 \fB\-\-dry\-run\fR
 Check everything and show it, but write nothing. Needs no signing key.
 .TP
+\fB\-\-expect SERIAL:UUID\fR
+Do nothing, and say \fBother\-drive\fR, if another drive is mounted there. It is compared with the drive that the command then holds until the end. With several mount points give it once for each, in their order.
+.TP
 \fB\-\-json\fR
 Print JSON. The passphrase is then asked for only by the SSH agent or in a window (an askpass program), never in the terminal, and for at most 10 minutes.
+.TP
+\fB\-\-progress\fR
+With \fB\-\-json\fR: a line of JSON on standard error at each step, with \fBstep\fR and \fBmountpoint\fR. The steps are \fBpassphrase\fR (one may be asked for now; \fBmountpoint\fR is null if it is for several drives), \fBwriting\fR, \fBreading\-back\fR and \fBdone\fR. Other lines there are messages. If \fBwriting\fR cannot be told because the reader has gone, the drive is not written.
+.PP
+Ctrl-C and SIGTERM end the command with \fBcancelled\fR as long as nothing was written to the drive. A drive that is being written is finished and read back first; the next ones are not begun.
 .PP
 Sealing changes only the drive. If this computer has it in use, it goes on with what it had before, and \fBseal\fR says so: \fBboundvault MOUNTPOINT\fR then takes the new contents.
 .PP
@@ -68,7 +79,7 @@ Without \fB\-\-json\fR, the passphrase is asked for in a window if the desktop h
 .PP
 If the source folder is encrypted, its passphrase is asked for first, and tried for the signing key too. You are asked a second time only if the signing key has another one. A dry run asks for nothing, so it cannot check what is inside the encrypted files; \fBcontents_checked\fR is then false.
 .PP
-JSON: \fBdry_run\fR; \fBin_use\fR, true if this computer still has the drive\(aqs earlier contents in use, null if that cannot be told; \fBcontents_checked\fR; \fBdrive\fR with \fBid\fR, \fBserial\fR, \fBfs_uuid\fR and \fBname\fR; \fBbundles\fR, each with \fBname\fR, \fBhosts\fR and \fBitems\fR; \fBactions\fR; \fBsequence\fR and \fBsealed\fR (the time), both null after a dry run.
+JSON: \fBdry_run\fR; \fBin_use\fR, true if this computer still has the drive\(aqs earlier contents in use, null if that cannot be told; \fBcontents_checked\fR; \fBdrive\fR with \fBid\fR, \fBserial\fR, \fBfs_uuid\fR and \fBname\fR; \fBbundles\fR, each with \fBname\fR, \fBhosts\fR and \fBitems\fR; \fBactions\fR; \fBsequence\fR and \fBsealed\fR (the time), both null after a dry run. With several mount points: \fBdry_run\fR and \fBdrives\fR, one for each in their order, with \fBmountpoint\fR, its own \fBresult\fR and \fBerror\fR, and the rest of the above if \fBresult\fR is \fBok\fR. The \fBresult\fR of the whole is \fBok\fR if all are, \fBcancelled\fR, or that of the first drive that failed, and the exit status goes with it.
 .SS boundvault source show
 .PP
 .RS 4
@@ -120,7 +131,7 @@ Changes the drives of the source folder. STEPS is a JSON list on standard input.
 .fi
 .RE
 .PP
-\fBdrive\-add\fR lists the drive mounted at \fBmountpoint\fR, an absolute path, under \fBname\fR. \fBdrive\-set\fR changes what a listed drive carries; leave out the lists that you do not need. What is so already is left alone.
+\fBdrive\-add\fR lists the drive mounted at \fBmountpoint\fR, an absolute path, under \fBname\fR. With \fBexpect\fR, a \fBSERIAL:UUID\fR, it is refused with \fBother\-drive\fR if another drive is mounted there. \fBdrive\-set\fR changes what a listed drive carries; leave out the lists that you do not need. \fBdrive\-remove\fR has only a \fBname\fR: the drive is taken off the list, as when it was lost. Its number of the last seal is kept, in case it comes back. Nothing on the drive changes, and your computers would still accept it. What is so already is left alone.
 .TP
 \fB\-\-source DIR\fR, \fB\-\-key FILE\fR
 As for \fBseal\fR.
@@ -131,7 +142,7 @@ Check and show the change, write nothing.
 \fB\-\-json\fR
 Print JSON.
 .PP
-JSON: \fBdry_run\fR; \fBcontents_checked\fR, as in \fBseal\fR; \fBchanges\fR, each with \fBdo\fR, \fBname\fR, \fBchanged\fR and \fBtext\fR; \fBdrives\fR, every drive that a step names, changed or not, as in \fBsource show\fR; \fBseal_again\fR, the names of those that must be sealed. So after a seal that failed, the same steps again tell whether the drive must still be sealed.
+JSON: \fBdry_run\fR; \fBcontents_checked\fR, as in \fBseal\fR; \fBchanges\fR, each with \fBdo\fR, \fBname\fR, \fBchanged\fR and \fBtext\fR; \fBdrives\fR, every drive that a step names and that is still listed, changed or not, as in \fBsource show\fR; \fBseal_again\fR, the names of those that must be sealed. So after a seal that failed, the same steps again tell whether the drive must still be sealed.
 .SS boundvault source encrypt
 .PP
 .RS 4
@@ -252,10 +263,30 @@ Return only when everything is published and the \fBarrived\fR programs have run
 \fB\-\-timeout SECONDS\fR
 How long \fB\-\-wait\fR waits. Default: 180.
 .TP
+\fB\-\-expect SERIAL:UUID\fR
+Do nothing, and say \fBother\-drive\fR, if another drive is mounted there.
+.TP
 \fB\-\-json\fR
 Print JSON. Needs \fB\-\-wait\fR.
 .PP
 JSON: \fBid\fR, \fBmountpoint\fR, \fBsigner\fR, \fBsequence\fR; \fBbundles\fR as in \fBinspect\fR, without \fBfiles\fR; \fBactions\fR, each with \fBname\fR, \fBregistered\fR, \fBstatus\fR (the program\(aqs exit status, null if none ran or it did not finish) and \fBerror\fR; \fBhooks\fR, each with \fBprogram\fR, \fBstatus\fR and \fBerror\fR; \fBlocked\fR as in \fBinspect\fR; \fBkept\fR as in \fBstatus\fR; \fBtarget\fR, whether systemd knows \fBboundvault.target\fR.
+.SS boundvault stop
+.PP
+.RS 4
+.nf
+boundvault stop [\-\-expect SERIAL:UUID] [\-\-json] MOUNTPOINT
+.fi
+.RE
+.PP
+Stops the drive\(aqs service and withdraws what it has published, after its \fBwithdrawing\fR programs have run with the reason \fBstopped\fR. The drive stays mounted. It is used again after \fBstart\fR, or the next time it is mounted. If it was not in use, nothing happens. It works with a broken configuration too. For a drive that has gone and left something behind, use \fBcleanup\fR.
+.TP
+\fB\-\-expect SERIAL:UUID\fR
+Do nothing, and say \fBother\-drive\fR, if another drive is mounted there.
+.TP
+\fB\-\-json\fR
+Print JSON.
+.PP
+JSON: \fBdrives\fR, usually one, each with \fBid\fR and \fBleft\fR: null, or what could not be withdrawn, as \fBfiles\fR, \fBvariables\fR and \fBssh_keys\fR. \fBresult\fR is then \fBincomplete\fR.
 .SS boundvault serve
 .PP
 .RS 4
@@ -276,6 +307,7 @@ Refuse any other drive. systemd uses it; KEY is an internal name.
 .RS 4
 .nf
 boundvault status [\-\-json]
+boundvault status \-\-watch
 .fi
 .RE
 .PP
@@ -285,14 +317,17 @@ It also shows the drives that are in and not in use, why, and what to do. Drives
 .PP
 \fBLEFT BEHIND\fR means that a service ended without withdrawing everything: run \fBboundvault cleanup\fR. In JSON such a drive is listed too, with \fBrunning\fR false. Its \fBid\fR and \fBmountpoint\fR are null if they are not known any more.
 .TP
+\fB\-\-watch\fR
+Instead, print a line of JSON now and whenever something may have changed, until nobody reads it any more: \fB{"changed": ["mounts", "state"]}\fR. Ask \fBstatus\fR or \fBsource show\fR then for what is new. The words are \fBstart\fR (the first line), \fBmounts\fR, \fBstate\fR (what is published, and what was last sealed here), \fBsource\fR (the source folder) and \fBconfiguration\fR. Files elsewhere, to which a link in the source folder leads, count only if they are changed in a way that the folder shows, and udevmon\(aqs configuration does not.
+.TP
 \fB\-\-json\fR
 Print JSON.
 .PP
-JSON: \fBtarget\fR as in \fBstart\fR; \fBconfiguration\fR, what is wrong with \fBconfig.toml\fR, empty if nothing is; \fBssh_keys_problem\fR, why it is not known which SSH keys boundvault added, empty if it is; \fBothers\fR and \fBdrives\fR.
+JSON: \fBtarget\fR as in \fBstart\fR; \fBconfiguration\fR, what is wrong with \fBconfig.toml\fR, empty if nothing is; \fBssh_keys_problem\fR, why it is not known which SSH keys boundvault added, empty if it is; \fBothers\fR and \fBdrives\fR. \fBkey\fR tells of this computer\(aqs own key: \fBnone\fR if \fBconfig.toml\fR names none, \fBopen\fR if it can be had now, \fBmissing\fR if not, null if the configuration cannot be used. \fBautomatic\fR: whether udevmon has boundvault\(aqs action, null if it does not say.
 .PP
-\fBothers\fR are the drives that are in and not in use, null if they cannot be listed. Each has \fBid\fR (null if it has none), \fBmountpoint\fR, \fBproblem\fR and \fBadvice\fR (texts for people) and \fBstate\fR: \fBnot\-sealed\fR, \fBnot\-trusted\fR, \fBfailed\fR (such as a seal that was interrupted, or a drive that does not answer within 5 seconds) or \fBnot\-started\fR (it is trusted, but no service runs for it).
+\fBothers\fR are the drives that are in and not in use, null if they cannot be listed. Each has \fBid\fR (null if it has none), \fBmountpoint\fR, \fBproblem\fR and \fBadvice\fR (texts for people), \fBname\fR and \fBlabel\fR as below, \fBsigner_key\fR and \fBstate\fR: \fBnot\-sealed\fR, \fBnot\-trusted\fR, \fBfailed\fR (such as a seal that was interrupted, or a drive that does not answer within 5 seconds) or \fBnot\-started\fR (it is trusted, but no service runs for it). \fBsigner_key\fR is the fingerprint of the key that a \fBnot\-trusted\fR drive names, else null. Nobody has verified it.
 .PP
-\fBdrives\fR are those in use, and those that left something behind. A drive whose host key is missing, or that has nothing for this computer, is in use too. Each has \fBid\fR, \fBmountpoint\fR, \fBrunning\fR (its service runs), \fBready\fR (everything was published and the programs ran), \fBsigner\fR, \fBsequence\fR, \fBsealed_again\fR (whether the drive has another seal now, null if that cannot be told), \fBproblem\fR (why the host key is missing, else empty), \fBbundles\fR, \fBactions\fR and \fBlocked\fR as in \fBstart\fR, and what it has published: \fBfiles\fR, \fBvariables\fR and \fBssh_keys\fR (public halves). \fBkept\fR lists what it would publish if another drive did not have it: \fBtype\fR (\fBfile\fR or \fBenv\fR), \fBname\fR, \fBdrive\fR (who has it, null if that drive has gone) and \fBdiffers\fR (whether the contents differ, null if that cannot be told).
+\fBdrives\fR are those in use, and those that left something behind. A drive whose host key is missing, or that has nothing for this computer, is in use too. Each has \fBid\fR, \fBmountpoint\fR, \fBrunning\fR (its service runs), \fBready\fR (everything was published and the programs ran), \fBsigner\fR, \fBsequence\fR, \fBsealed_again\fR (whether the drive has another seal now, null if that cannot be told), \fBproblem\fR (why the host key is missing, else empty), \fBname\fR (in the source folder, null if there is none or it does not list the drive), \fBlabel\fR (of the file system, null if it has none or the drive has gone), \fBbundles\fR, \fBactions\fR, \fBhooks\fR and \fBlocked\fR as in \fBstart\fR, and what it has published: \fBfiles\fR, \fBvariables\fR and \fBssh_keys\fR (public halves). \fBkept\fR lists what it would publish if another drive did not have it: \fBtype\fR (\fBfile\fR or \fBenv\fR), \fBname\fR, \fBdrive\fR (who has it, null if that drive has gone) and \fBdiffers\fR (whether the contents differ, null if that cannot be told).
 .SS boundvault cleanup
 .PP
 .RS 4
@@ -515,6 +550,12 @@ Two things that must be the same differ: a readable file of the source folder an
 1 (\fBresult\fR: \fBkey\-not\-on\-drive\fR)
 \fBlocked check\fR: the drive does not bring the unlocking key. The message names those that it brings.
 .TP
+1 (\fBresult\fR: \fBother\-drive\fR)
+Another drive is mounted there than \fB\-\-expect\fR or \fBexpect\fR says. Nothing was done.
+.TP
+1 (\fBresult\fR: \fBnot\-done\fR)
+\fBseal\fR with several drives: another one was refused, so this one was not sealed.
+.TP
 1 (\fBresult\fR: \fBunusable\fR)
 \fBlocked\fR: the registration is wrong, or the encrypted file does not open with the drive\(aqs key.
 .TP
@@ -542,15 +583,15 @@ This computer has no source folder or no signing key.
 9 (\fBresult\fR: \fBno\-passphrase\fR)
 A passphrase (of the signing key or the source folder) was wrong, not given, or could not be asked for.
 .TP
-130
-Interrupted with Ctrl-C.
+130 (\fBresult\fR: \fBcancelled\fR)
+Interrupted with Ctrl-C. Only \fBseal\fR says so in JSON: nothing was changed on the drive.
 .SH JSON OUTPUT
 .PP
 With \fB\-\-json\fR a command prints one JSON value, for programs. It has names and places, never contents. Ignore fields that you do not know: new ones may come.
 .PP
 \fBinspect\fR and \fBstart \-\-wait\fR print their \fBwhole answer\fR for every trusted drive, also when the exit status is not 0. That is so for these values of \fBresult\fR: \fBok\fR, \fBincomplete\fR, \fBaction\-failed\fR, \fBnot\-for\-this\-computer\fR and \fBkey\-not\-available\fR.
 .PP
-With any other \fBresult\fR, and for the other commands whenever they fail, there are only \fBresult\fR and \fBerror\fR (the message), and the message goes to standard error too. \fBstatus\fR, \fBversion\fR and \fBaction list\fR have no \fBresult\fR when they succeed.
+\fBseal\fR with several mount points does so too, whatever its \fBresult\fR. With any other \fBresult\fR, and for the other commands whenever they fail, there are only \fBresult\fR and \fBerror\fR (the message), and the message goes to standard error too. \fBstatus\fR, \fBversion\fR and \fBaction list\fR have no \fBresult\fR when they succeed.
 .SH SEE ALSO
 .BR boundvault (5),
 .BR age (1),

@@ -147,11 +147,14 @@ def _names_in_use(top):
         os.close(folder)
 
 
-def seal(top, plan, key, state, terminal=True, trusted=b"", passphrase=None):
+def seal(top, plan, key, state, terminal=True, trusted=b"", passphrase=None,
+         announce=lambda step: None):
     """Encrypt, sign and write `plan`; returns the new header. `top` is
     the drive as `drive.held` gives it, since asking for the passphrase can take
     long and another drive may be mounted there afterwards. `trusted`
-    (allowed_signers text) serves only to read the present sequence number."""
+    (allowed_signers text) serves only to read the present sequence number. `announce` is
+    called before each step: `passphrase` if one may be asked for, `writing`, after which
+    nothing may interrupt this, and `reading-back`. What it raises ends the seal."""
     with child.memory_file(b""):
         pass                # refuse now if there is none, not after asking for a passphrase
     signers = signing.own_signers(key)
@@ -177,11 +180,14 @@ def seal(top, plan, key, state, terminal=True, trusted=b"", passphrase=None):
         now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
         text = header.to_text(header.Header(sequence, now, plan.identity, tuple(entries),
                                             plan.actions))
+        if passphrase is None and signing.may_ask(key):
+            announce("passphrase")
         raw = text + signing.sign(text, key, terminal, f"to seal drive {plan.drive_name}",
                                   passphrase)
         if len(raw) > rules.MAX_HEADER:
             raise Refused("the header is too large")
         new, _ = header.verify(raw, signers, plan.identity)
+        announce("writing")
         numbers[str(plan.identity)] = sequence
         save()
         _record(state, plan, None)
@@ -189,6 +195,7 @@ def seal(top, plan, key, state, terminal=True, trusted=b"", passphrase=None):
             _write(top, raw, bundles)
         except OSError as exc:
             raise Refused(f"cannot write to the drive: {exc.strerror}") from None
+        announce("reading-back")
         opened = opening.load(top, signers, plan.identity)
         bad = [f.entry.name for f in opened.bundles if f.problem]
         if opened.header != new or bad:

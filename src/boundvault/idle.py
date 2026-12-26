@@ -51,18 +51,31 @@ def _probe(place, identity, wrong, ours, signers):
         return None
     if not ours and not os.path.lexists(os.path.join(place, drive.FOLDER)):
         return None
-    return wrong or _look(place, identity, signers)
+    found = wrong or _look(place, identity, signers)
+    return [*found, _claimed(place) if found[0] == "not-trusted" else None]
+
+
+def _claimed(place):
+    """The fingerprint of the key that an untrusted header names."""
+    try:
+        folder = drive.open_folder(place)
+        try:
+            return signing.fingerprint(drive.read_header(folder))
+        finally:
+            os.close(folder)
+    except (Refused, OSError):
+        return None
 
 
 _SILENT = ("failed", "the drive does not answer",
-           "unplug it and plug it in again; if that changes nothing, it may be broken")
+           "unplug it and plug it in again; if that changes nothing, it may be broken", None)
 
 
-def drives(settings, served):
-    """The drives that are in and give nothing, each with its state, problem and what to do.
+def drives(settings, served, mounted):
+    """Those of `mounted` that give nothing, each with its state, problem and what to do.
     `served` has the keys of those that `status` shows anyway. Reads only the headers."""
     runtime, result, seen = state.Runtime(settings.state), [], set()
-    for place, serial, uuid, removable in drive.mounted():
+    for place, serial, uuid, removable, label in mounted:
         identity, wrong, key = None, None, None
         try:
             identity = drive.Identity(rules.serial(serial), rules.fs_uuid(uuid))
@@ -83,5 +96,6 @@ def drives(settings, served):
                 continue
             os.close(lock)
         result.append({"id": identity and str(identity), "mountpoint": place, "state": found[0],
-                       "problem": found[1], "advice": found[2]})
+                       "problem": found[1], "advice": found[2], "signer_key": found[3],
+                       "label": label or None})
     return result

@@ -4,8 +4,9 @@ import contextlib
 import dataclasses
 import json
 import os
+import typing
 
-from . import NotSealed, Refused, child, files, rules, watching
+from . import NotSealed, OtherDrive, Refused, child, files, rules, watching
 
 #: boundvault's folder on a drive.
 FOLDER = "boundvault"
@@ -25,11 +26,21 @@ class Identity:
         return f"{self.serial}:{self.fs_uuid}"
 
 
+class Mounted(typing.NamedTuple):
+    """A mounted file system on a disk, with the texts as lsblk has them, perhaps empty."""
+    place: str          #: its mount point
+    serial: str         #: the disk's serial number
+    fs_uuid: str        #: the file system's UUID
+    removable: bool     #: whether the disk can be unplugged, as far as is known
+    label: str          #: the file system's label
+
+
 def mounted():
-    """(mount point, serial, file system UUID, whether it can be unplugged) of everything on
-    a disk that is mounted (lsblk). The texts are as they were found, perhaps empty."""
+    """A Mounted for each file system on a disk that is mounted (lsblk)."""
     status, out, _ = child.run(
-        ["lsblk", "--json", "--tree", "--output", "SERIAL,UUID,HOTPLUG,MOUNTPOINTS"], timeout=10)
+        ["lsblk", "--json", "--tree", "--output",
+         "SERIAL,UUID,LABEL,HOTPLUG,RM,TRAN,MOUNTPOINTS"],
+        timeout=10)
     try:
         devices = json.loads(out)["blockdevices"] if status == 0 else None
     except (ValueError, KeyError, TypeError):
@@ -38,22 +49,32 @@ def mounted():
         raise Refused("cannot list the mounted drives with lsblk")
     found = []
 
-    def walk(device, parent):
+    def carries_system(device):
+        return "/" in (device.get("mountpoints") or []) or \
+            any(carries_system(inner) for inner in device.get("children") or [])
+
+    def walk(device, parent, removable):
+        # HOTPLUG alone is not enough: it is off if the computer does not know what kind of
+        # USB port it is, and inside an encrypted partition. TRAN only the disk itself has.
+        removable = removable or bool(device.get("hotplug") or device.get("rm")) or \
+            device.get("tran") == "usb"
         serial = (device.get("serial") or parent or "").strip()
-        found.extend((place, serial, device.get("uuid") or "", bool(device.get("hotplug")))
+        found.extend(Mounted(place, serial, device.get("uuid") or "",
+                             removable and not system, device.get("label") or "")
                      for place in device.get("mountpoints") or [] if place)
         for inner in device.get("children") or []:
-            walk(inner, serial)
+            walk(inner, serial, removable)
 
     for device in devices:
-        walk(device, None)
+        system = carries_system(device)         # the running one: that disk stays where it is
+        walk(device, None, False)
     return found
 
 
 def identity(mountpoint):
     """The serial and file system UUID of the drive mounted there."""
     wanted = os.path.realpath(mountpoint)
-    found = {(serial, uuid) for place, serial, uuid, _ in mounted() if place == wanted}
+    found = {(one.serial, one.fs_uuid) for one in mounted() if one.place == wanted}
     if not found:
         raise Refused(f"no drive is mounted at {mountpoint}")
     if len(found) > 1:
@@ -62,6 +83,13 @@ def identity(mountpoint):
     if not uuid:
         raise Refused("the drive's file system has no UUID")
     return Identity(rules.serial(serial), rules.fs_uuid(uuid))
+
+
+def expect(found, wanted):
+    """Refused with OtherDrive unless `found` is the drive `wanted`, as SERIAL:FS_UUID. None
+    expects nothing."""
+    if wanted is not None and str(found) != wanted:
+        raise OtherDrive(f"another drive is mounted there: {found}, not {wanted}")
 
 
 @contextlib.contextmanager

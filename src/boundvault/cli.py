@@ -11,9 +11,9 @@ import shlex
 import shutil
 import sys
 
-from . import (CannotSeal, Incomplete, KeyNotAvailable, NotSealed, Refused, __version__, actions,
-               child, config, drive, editing, encrypting, files, idle, keys, launching, locked, notices,
-               opening, reporting, rules, sealing, serving, signing, source, state, target,
+from . import (CannotSeal, Incomplete, KeyNotAvailable, NotDone, NotSealed, Refused, __version__,
+               actions, batch, child, config, drive, editing, encrypting, files, idle, keys, launching, locked, notices,
+               observing, opening, reporting, rules, sealing, serving, signing, source, state, target,
                watching)
 
 
@@ -29,51 +29,76 @@ def _seal_paths(args, settings):
 
 def _seal(args, settings):
     root, key = _seal_paths(args, settings)
-    if not root:
-        raise CannotSeal("no source folder: use --source or set [seal] source")
-    with drive.held(args.mountpoint) as (top, identity):
-        plan, passphrase = source.plan(root, identity), None
-        if not args.json:
-            _show_plan(args, plan)
-        new = None
-        if not args.dry_run:
-            if not key:
-                raise CannotSeal("no signing key: use --key or set [seal] key")
-            trusted = b""                   # a computer that only seals needs no such file
-            if os.path.lexists(settings.signers):
-                trusted = signing.private_file(settings.signers, "trusted signers",
-                                               others_may_read=True)
-            if plan.locked:
-                signing.own_signers(key)    # what is missing is said before asking
-                passphrase = encrypting.ask(root, f"to seal drive {plan.drive_name}",
-                                            not args.json)
-                plan = source.plan(root, identity, encrypting.unlock(root, passphrase))
-            new = sealing.seal(top, plan, key, settings.state, terminal=not args.json,
-                               trusted=trusted, passphrase=passphrase)
-    in_use = serving.in_use(settings.state, identity) if new else False
+    expected = args.expect or [None] * len(args.mountpoint)
+    outcomes = batch.seal(args.mountpoint, expected, root, key, settings, dry_run=args.dry_run,
+                          steps=batch.Steps(args.progress), terminal=not args.json,
+                          show=lambda plan: None if args.json else _show_plan(args, plan))
+    if len(outcomes) == 1:
+        [one] = outcomes
+        if one.error:
+            raise one.error
+        if args.json:
+            reporting.show(_sealed(args, one))
+        else:
+            _show_sealed(args, one)
+        return 0
+    errors = [one.error for one in outcomes if one.error]
+    # The one that says most: a cancellation, else what went wrong first.
+    first = next((e for e in errors if isinstance(e, batch.Cancelled)), None) or next(
+        (e for e in errors if not isinstance(e, NotDone)), None)
+    result, message = _failure(first) if first else ("ok", "")
     if args.json:
         reporting.show({
-            "result": "ok", "error": "", "dry_run": args.dry_run, "in_use": in_use,
+            "result": result, "error": message, "dry_run": args.dry_run,
+            "drives": [{"mountpoint": one.mountpoint, **(
+                dict(zip(("result", "error"), _failure(one.error))) if one.error
+                else _sealed(args, one))} for one in outcomes]})
+        return reporting.STATUS[result]
+    for one in outcomes:
+        print(f"{one.mountpoint}: ", end="")
+        if one.error:
+            print(f"NOT sealed: {_failure(one.error)[1]}" if not args.dry_run else
+                  _failure(one.error)[1])
+        else:
+            _show_sealed(args, one)
+    return reporting.STATUS[result]
+
+
+def _failure(exc):
+    """(`result`, message) of what ended a command."""
+    if isinstance(exc, batch.Cancelled):
+        return exc.result, "cancelled: nothing was changed on this drive"
+    if isinstance(exc, OSError):
+        return "failed", f"{exc.filename or 'system error'}: {exc.strerror}"
+    return exc.result, str(exc)
+
+
+def _sealed(args, one):
+    """The JSON answer for a drive that was sealed, or could be."""
+    plan, new = one.plan, one.new
+    return {"result": "ok", "error": "", "dry_run": args.dry_run, "in_use": one.in_use,
             "contents_checked": not plan.locked,
-            "drive": {**_drive(identity), "name": plan.drive_name},
+            "drive": {**_drive(one.identity), "name": plan.drive_name},
             "bundles": [{"name": b.name, "hosts": list(b.hosts),
                          "items": [i.describe() for i in b.content.items]} for b in plan.bundles],
             "actions": list(plan.actions), "sequence": new.sequence if new else None,
-            "sealed": f"{new.sealed:%Y-%m-%dT%H:%M:%SZ}" if new else None})
-    elif new:
-        print(f"sealed and read back: {_counted(len(new.bundles), 'bundle')}, "
-              f"sequence {new.sequence}")
-        if in_use:
+            "sealed": f"{new.sealed:%Y-%m-%dT%H:%M:%SZ}" if new else None}
+
+
+def _show_sealed(args, one):
+    if one.new:
+        print(f"sealed and read back: {_counted(len(one.new.bundles), 'bundle')}, "
+              f"sequence {one.new.sequence}")
+        if one.in_use:
             print("this computer still uses what it had before. To use the new contents: "
-                  f"boundvault {shlex.quote(os.path.abspath(args.mountpoint))}")
-        elif in_use is None:
+                  f"boundvault {shlex.quote(os.path.abspath(one.mountpoint))}")
+        elif one.in_use is None:
             print("whether this computer uses what the drive had before is not known: "
                   "see 'boundvault status'")
     else:
         print("dry run: nothing was written" + (
             "\nnot checked: contents of encrypted files, which need the passphrase"
-            if plan.locked else ""))
-    return 0
+            if one.plan.locked else ""))
 
 
 def _show_plan(args, plan):
@@ -313,11 +338,11 @@ def _serve(args, settings):
 def _launch(args, settings):
     if not args.wait:
         try:
-            launching.launch(args.mountpoint, settings)
+            launching.launch(args.mountpoint, settings, args.expect)
         except NotSealed:
             pass                            # any drive may be offered (6.2)
         return 0
-    record = launching.launch_and_wait(args.mountpoint, settings, args.timeout)
+    record = launching.launch_and_wait(args.mountpoint, settings, args.timeout, args.expect)
     report = record["report"]
     result = reporting.result(report["bundles"], report["actions"] + report["hooks"],
                               report.get("locked", []))
@@ -462,6 +487,25 @@ def _cleanup(args, settings):
     return 0 if clean else 1
 
 
+def _stop(args, settings):
+    meant = serving.stop(settings, args.mountpoint, args.expect)
+    present, shown = _published(settings)[0], []
+    for identity, key in meant.items():
+        left = present.get(key)
+        shown.append({"id": identity, "left": left and {
+            k: left[k] for k in ("files", "variables", "ssh_keys")}})
+    left = any(found["left"] is not None for found in shown)
+    result = "incomplete" if left else "ok"
+    if args.json:
+        reporting.show({"result": result, "error": "some things could not be withdrawn"
+                        if left else "", "drives": shown})
+        return reporting.STATUS[result]
+    for found in shown:
+        print(f"drive {found['id']}: " + ("some things could not be withdrawn, see 'boundvault "
+                                          "status'" if found["left"] is not None else "not in use"))
+    return reporting.STATUS[result]
+
+
 def _sealed_again(record):
     """Whether the drive's header is another than the one in use, None if not known."""
     return child.bounded(lambda: _has_other_header(record), None)
@@ -485,15 +529,15 @@ def _has_other_header(record):
 
 
 def _published(settings):
-    """(every drive that has something to undo, as `status --json` shows it; why the SSH keys
-    are not known)."""
+    """({key: drive} of all that have something to undo, as `status --json` shows them; why
+    the SSH keys are not known)."""
     runtime = state.Runtime(settings.state)
     with runtime.shared() as shared:
         places, drives = shared.state["places"], shared.state["drives"]
         shared.report_keys()
         unknown = shared.keys_problem()
         ssh_keys, everything = shared.keys["keys"].values(), sorted(shared.drives())
-    result = []
+    result = {}
     for key in everything:
         lock = runtime.try_drive(key)
         if lock is not None:
@@ -501,17 +545,18 @@ def _published(settings):
         record = drives.get(key, {})
         report = record.get("report", {})
         mine = [p.partition(":")[::2] for p, owner in places.items() if owner == key]
-        result.append({
+        result[key] = {
             "id": record.get("identity"), "mountpoint": record.get("mountpoint"),
             "running": lock is None, "ready": report.get("done", False),
             "signer": report.get("signer"), "sequence": report.get("sequence"),
             "sealed_again": _sealed_again(record) if record and lock is None else None,
             "problem": report.get("problem", ""), "bundles": report.get("bundles", []),
-            "actions": report.get("actions", []), "locked": report.get("locked", []),
+            "actions": report.get("actions", []), "hooks": report.get("hooks", []),
+            "locked": report.get("locked", []),
             "files": [n for kind, n in mine if kind == "file"],
             "variables": [n for kind, n in mine if kind == "env"],
             "kept": report.get("kept", []) if lock is None else [],
-            "ssh_keys": [e["public"] for e in ssh_keys if key in e["drives"]]})
+            "ssh_keys": [e["public"] for e in ssh_keys if key in e["drives"]]}
     return result, unknown
 
 
@@ -521,19 +566,46 @@ def _warn_of_target():
               "their\n  credentials too early: run 'boundvault udevmon install'")
 
 
-def _status(args, settings):
-    (drives, unknown), wrong = _published(settings), ""
+def _watch():
+    """A line of JSON at once and at every change, until nobody reads them."""
+    observer, changed = observing.Observer(sys.stdout.fileno()), ["start"]
     try:
-        config.load()
+        while changed:
+            print(json.dumps({"changed": changed}), flush=True)
+            changed = observer.changes()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # for the last flush
+    finally:
+        observer.close()
+    return 0
+
+
+def _status(args, settings):
+    if args.watch:
+        return _watch()
+    (drives, unknown), wrong = _published(settings), ""
+    drives, loaded = list(drives.values()), None
+    try:
+        loaded = config.load()
     except (Refused, OSError) as exc:
         wrong = str(exc)
     try:
-        others = idle.drives(settings, {state.drive_key(d["id"]) for d in drives if d["id"]})
+        mounted = drive.mounted()
+        others = idle.drives(settings, {state.drive_key(d["id"]) for d in drives if d["id"]},
+                             mounted)
     except Refused:
-        others = None
+        mounted, others = (), None
+    labels = {f"{one.serial}:{one.fs_uuid}": one.label for one in mounted}
+    names = source.names(loaded.seal_source) if loaded else {}
+    for found in drives:
+        found["label"] = labels.get(found["id"]) or None
+    for found in (*drives, *(others or ())):
+        found["name"] = names.get(found["id"])
     if args.json:
         reporting.show({"drives": drives, "others": others, "configuration": wrong,
-                        "ssh_keys_problem": unknown, "target": target.known()})
+                        "ssh_keys_problem": unknown, "target": target.known(),
+                        "key": keys.condition(loaded) if loaded else None,
+                        "automatic": launching.automatic()})
         return 0
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -542,13 +614,18 @@ def _status(args, settings):
     return 0
 
 
+def _called(found):
+    name = f"{found['name']}, " if found["name"] else ""
+    return name + (found["id"] or "without an identity")
+
+
 def _show_status(drives, others, wrong):
     if wrong:
         print(f"the configuration cannot be used, so no drive can start: {wrong}")
     if not drives:
         print("nothing is published")
     for found in drives:
-        print((f"drive {found['id']} at {found['mountpoint']}" if found["id"]
+        print((f"drive {_called(found)} at {found['mountpoint']}" if found["id"]
                else "a drive that has gone")
               + ("" if found["running"] else ": LEFT BEHIND, run 'boundvault cleanup'"))
         if found["signer"]:
@@ -578,8 +655,11 @@ def _show_status(drives, others, wrong):
         for action in found["actions"]:
             print(f"  action {action['name']}: " + (action["error"] or (
                 "registered" if action["registered"] else "not registered here")))
+        for hook in found["hooks"]:
+            if hook["error"]:
+                print(f"  hook: {hook['error']}")
     for found in others or ():
-        print(f"drive {found['id'] or 'without an identity'} at {found['mountpoint']} is not in "
+        print(f"drive {_called(found)} at {found['mountpoint']} is not in "
               f"use: {found['problem']}" + (f"\n  {found['advice']}" if found["advice"] else ""))
     if others is None:
         print("which other drives are in is not known: lsblk gave no usable list")
@@ -618,7 +698,8 @@ def build_parser():
     showing.add_argument("--drive", metavar="MOUNTPOINT",
                          help="also look at the drive mounted there")
     applying = _command(does, "apply", "list drives and choose what they carry, read as a "
-                        "JSON list of steps from standard input: drive-add, drive-set", (
+                        "JSON list of steps from standard input: drive-add, drive-set, "
+                        "drive-remove", (
                             "Change the drives of the source folder. The steps are a JSON list on "
                             "standard input, and all of them are made or none. No drive is "
                             "written: seal it afterwards."))
@@ -683,8 +764,16 @@ def build_parser():
     launch.add_argument("--timeout", type=int, default=180, metavar="SECONDS",
                         help="how long to wait (default 180)")
     launch.set_defaults(run=_launch)
+    stop = _command(commands, "stop", "withdraw what one drive has published", (
+        "Stop the service of the drive that is mounted there and withdraw what it has "
+        "published. The drive stays mounted, and is used again after 'start' or the next time "
+        "it is mounted. It works with a broken configuration too."))
+    stop.set_defaults(run=_stop)
     status = _command(commands, "status", "show what is published",
                       "Show by name what each drive has published on this computer now.")
+    status.add_argument("--watch", action="store_true", help=(
+        "instead, print a line of JSON whenever something may have changed, until nobody reads "
+        "it any more"))
     status.set_defaults(run=_status)
     action = _command(commands, "action", "what the actions named by drives run here",
                       "Register the programs that the actions named by drives run here.")
@@ -736,7 +825,7 @@ def build_parser():
         "Show the version and the names of its features, for programs to test."))
     version.set_defaults(run=_version)
     for command in (seal, showing, applying, encrypts, putting, making, registering, known, writing, checking,
-                    inspect, launch, status, listing, version):
+                    inspect, launch, stop, status, listing, version):
         command.add_argument("--json", action="store_true", help="print JSON for programs")
     cleanup = _command(commands, "cleanup", "withdraw everything now", (
         "Stop the services of all drives and withdraw everything that is published. It works "
@@ -752,7 +841,16 @@ def build_parser():
     udevmon.add_argument("--dry-run", action="store_true", help="show the change, make none")
     udevmon.add_argument("--config", metavar="FILE", help="udevmon's configuration file")
     udevmon.set_defaults(run=_udevmon)
-    for command in (seal, inspect, serve, launch):
+    seal.add_argument("--progress", action="store_true",
+                      help="tell each step as a line of JSON on standard error; needs --json")
+    seal.add_argument("--expect", metavar="SERIAL:UUID", action="append",
+                      help="do nothing if another drive is mounted there; one for each MOUNTPOINT")
+    seal.add_argument("mountpoint", metavar="MOUNTPOINT", nargs="+",
+                      help="where the drive is mounted; several are sealed in one go")
+    for command in (launch, stop):
+        command.add_argument("--expect", metavar="SERIAL:UUID",
+                             help="do nothing if another drive is mounted there")
+    for command in (inspect, serve, launch, stop):
         command.add_argument("mountpoint", metavar="MOUNTPOINT", help="where the drive is mounted")
     return parser
 
@@ -768,10 +866,15 @@ def main(argv=None):
     as_json = getattr(args, "json", False)
     if args.command == "start" and as_json and not args.wait:
         parser.error("start --json needs --wait")
+    if args.command == "seal":
+        if args.progress and not as_json:
+            parser.error("seal --progress needs --json")
+        if args.expect and len(args.expect) != len(args.mountpoint):
+            parser.error("seal --expect must be given once for each MOUNTPOINT")
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))    # no secrets in core dumps
     try:
         # What undoes and shows must work whatever is wrong with the configuration.
-        load = config.folders if args.command in ("cleanup", "status", "version") else config.load
+        load = config.folders if args.command in ("cleanup", "status", "stop", "version") else config.load
         return args.run(args, load())
     except Refused as exc:
         sys.stdout.flush()
@@ -785,6 +888,12 @@ def main(argv=None):
             reporting.show({"result": "failed", "error": message})
         print(f"boundvault: {message}", file=sys.stderr)
         return 1
+    except batch.Cancelled as exc:
+        word, message = _failure(exc)
+        if as_json:
+            reporting.show({"result": word, "error": message})
+        print(f"boundvault: {message}", file=sys.stderr)
+        return exc.status
     except KeyboardInterrupt:
         return 130
 

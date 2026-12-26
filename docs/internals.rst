@@ -37,6 +37,9 @@ Sealing
 .. automodule:: boundvault.sealing
    :members:
 
+.. automodule:: boundvault.batch
+   :members:
+
 On the drive
 ------------
 
@@ -71,6 +74,9 @@ The service
    :members:
 
 .. automodule:: boundvault.state
+   :members:
+
+.. automodule:: boundvault.observing
    :members:
 
 .. automodule:: boundvault.watching

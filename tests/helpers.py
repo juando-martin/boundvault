@@ -117,7 +117,7 @@ env = "RCLONE_CONFIG"
         """lsblk's answer: the serial on the disk, the rest on its partition."""
         self.write(self.top / "lsblk.json", json.dumps({"blockdevices": [
             {"serial": i.serial or None, "uuid": None, "mountpoints": [None], "children": [
-                {"serial": None, "uuid": i.fs_uuid, "mountpoints": [os.path.realpath(m)],
+                {"serial": None, "uuid": i.fs_uuid, "label": "KEYS", "mountpoints": [os.path.realpath(m)],
                  "hotplug": True}]}
             for m, i in drives]}))
 

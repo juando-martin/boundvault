@@ -26,7 +26,7 @@ alone.
    * - See what a drive has
      - ``inspect``
    * - Publish it, see it, withdraw it
-     - ``start``, ``serve``, ``status``, ``cleanup``
+     - ``start``, ``serve``, ``status``, ``stop``, ``cleanup``
    * - Say what programs run
      - ``action add``, ``action list``, ``action remove``
    * - Start by itself
@@ -79,6 +79,12 @@ Exit statuses
      - ``locked check``: the drive does not bring the unlocking key. The message
        names those that it brings.
    * - 1
+     - ``other-drive``
+     - Another drive is mounted there than ``--expect`` or ``expect`` says. Nothing was done.
+   * - 1
+     - ``not-done``
+     - ``seal`` with several drives: another one was refused, so this one was not sealed.
+   * - 1
      - ``unusable``
      - ``locked``: the registration is wrong, or the encrypted file does not open
        with the drive's key.
@@ -108,8 +114,8 @@ Exit statuses
      - A passphrase (of the signing key or the source folder) was wrong, not
        given, or could not be asked for.
    * - 130
-     -
-     - Interrupted with Ctrl-C.
+     - ``cancelled``
+     - Interrupted with Ctrl-C. Only ``seal`` says so in JSON: nothing was changed on the drive.
 
 JSON output
 -----------
@@ -123,6 +129,7 @@ drive, also when the exit status is not 0. That is so for these values of
 ``result``: ``ok``, ``incomplete``, ``action-failed``,
 ``not-for-this-computer`` and ``key-not-available``.
 
+``seal`` with several mount points does so too, whatever its ``result``.
 With any other ``result``, and for the other commands whenever they fail, there
 are only ``result`` and ``error`` (the message), and the message goes to
 standard error too. ``status``, ``version`` and ``action list`` have no
@@ -133,10 +140,16 @@ boundvault seal
 
 ::
 
-   boundvault seal [--source DIR] [--key FILE] [--dry-run] [--json] MOUNTPOINT
+   boundvault seal [--source DIR] [--key FILE] [--dry-run] [--expect SERIAL:UUID]
+                   [--json [--progress]] MOUNTPOINT...
 
 Encrypts what the source folder lists for this drive, signs it, writes it and
 reads it back. It first shows what the drive will carry, by name.
+
+With several mount points the drives are sealed one after another, and each passphrase is
+asked for once, for all of them. All drives are checked first: if one is refused, none is
+sealed, and the others get ``not-done``. If a drive fails later, the next ones are sealed all
+the same. A signing key on a hardware token asks for every drive.
 
 ``--source DIR``
    The source folder. Default: ``source`` in ``[seal]`` of the configuration.
@@ -147,10 +160,26 @@ reads it back. It first shows what the drive will carry, by name.
 ``--dry-run``
    Check everything and show it, but write nothing. Needs no signing key.
 
+``--expect SERIAL:UUID``
+   Do nothing, and say ``other-drive``, if another drive is mounted there. It is compared with
+   the drive that the command then holds until the end. With several mount points give it once
+   for each, in their order.
+
 ``--json``
    Print JSON. The passphrase is then asked for only by the SSH agent or in a
    window (an askpass program), never in the terminal, and for at most 10
    minutes.
+
+``--progress``
+   With ``--json``: a line of JSON on standard error at each step, with ``step`` and
+   ``mountpoint``. The steps are ``passphrase`` (one may be asked for now; ``mountpoint`` is
+   null if it is for several drives), ``writing``, ``reading-back`` and ``done``. Other lines
+   there are messages. If ``writing`` cannot be told because the reader has gone, the
+   drive is not written.
+
+Ctrl-C and SIGTERM end the command with ``cancelled`` as long as nothing was written to the
+drive. A drive that is being written is finished and read back first; the next ones are not
+begun.
 
 Sealing changes only the drive. If this computer has it in use, it goes on with what
 it had before, and ``seal`` says so: ``boundvault MOUNTPOINT`` then takes the new contents.
@@ -170,7 +199,10 @@ JSON: ``dry_run``; ``in_use``, true if this computer still has the drive's earli
 contents in use, null if that cannot be told; ``contents_checked``; ``drive`` with ``id``, ``serial``, ``fs_uuid`` and
 ``name``; ``bundles``, each with ``name``, ``hosts`` and ``items``;
 ``actions``; ``sequence`` and ``sealed`` (the time), both null after a dry
-run.
+run. With several mount points: ``dry_run`` and ``drives``, one for each in their order, with
+``mountpoint``, its own ``result`` and ``error``, and the rest of the above if ``result`` is
+``ok``. The ``result`` of the whole is ``ok`` if all are, ``cancelled``, or that of the first
+drive that failed, and the exit status goes with it.
 
 boundvault source show
 ----------------------
@@ -231,9 +263,14 @@ refused here. No drive is written: seal it afterwards.
      "add_actions": ["kp-sync"], "remove_actions": []}]
 
 ``drive-add`` lists the drive mounted at ``mountpoint``, an absolute path, under
-``name``.
+``name``. With ``expect``, a ``SERIAL:UUID``, it is refused with ``other-drive`` if another
+drive is mounted there.
 ``drive-set`` changes what a listed drive carries; leave out the lists that
-you do not need. What is so already is left alone.
+you do not need.
+``drive-remove`` has only a ``name``: the drive is taken off the list, as when it was lost.
+Its number of the last seal is kept, in case it comes back. Nothing on the drive changes, and
+your computers would still accept it.
+What is so already is left alone.
 
 ``--source DIR``, ``--key FILE``
    As for ``seal``.
@@ -245,7 +282,7 @@ you do not need. What is so already is left alone.
    Print JSON.
 
 JSON: ``dry_run``; ``contents_checked``, as in ``seal``; ``changes``, each with ``do``, ``name``, ``changed`` and
-``text``; ``drives``, every drive that a step names, changed or not, as in
+``text``; ``drives``, every drive that a step names and that is still listed, changed or not, as in
 ``source show``; ``seal_again``, the names of those that must be sealed. So
 after a seal that failed, the same steps again tell whether the drive must still
 be sealed.
@@ -410,6 +447,9 @@ reason ``resealed``, also when you run ``start`` by hand.
 ``--timeout SECONDS``
    How long ``--wait`` waits. Default: 180.
 
+``--expect SERIAL:UUID``
+   Do nothing, and say ``other-drive``, if another drive is mounted there.
+
 ``--json``
    Print JSON. Needs ``--wait``.
 
@@ -419,6 +459,28 @@ JSON: ``id``, ``mountpoint``, ``signer``, ``sequence``; ``bundles`` as in
 did not finish) and ``error``; ``hooks``, each with ``program``, ``status`` and
 ``error``; ``locked`` as in ``inspect``; ``kept`` as in ``status``; ``target``, whether systemd knows
 ``boundvault.target``.
+
+boundvault stop
+---------------
+
+::
+
+   boundvault stop [--expect SERIAL:UUID] [--json] MOUNTPOINT
+
+Stops the drive's service and withdraws what it has published, after its ``withdrawing``
+programs have run with the reason ``stopped``. The drive stays mounted. It is used again after
+``start``, or the next time it is mounted. If it was not in use, nothing happens. It works with
+a broken configuration too. For a drive that has gone and left something behind, use
+``cleanup``.
+
+``--expect SERIAL:UUID``
+   Do nothing, and say ``other-drive``, if another drive is mounted there.
+
+``--json``
+   Print JSON.
+
+JSON: ``drives``, usually one, each with ``id`` and ``left``: null, or what could not be
+withdrawn, as ``files``, ``variables`` and ``ssh_keys``. ``result`` is then ``incomplete``.
 
 boundvault serve
 ----------------
@@ -443,6 +505,7 @@ boundvault status
 ::
 
    boundvault status [--json]
+   boundvault status --watch
 
 Shows by name what is published and by which drive, who signed it and its sequence
 number. ``SEALED AGAIN`` means that the drive has a newer seal than the one in use.
@@ -456,26 +519,39 @@ a service ended without withdrawing everything: run ``boundvault cleanup``. In
 JSON such a drive is listed too, with ``running`` false. Its ``id`` and
 ``mountpoint`` are null if they are not known any more.
 
+``--watch``
+   Instead, print a line of JSON now and whenever something may have changed, until nobody
+   reads it any more: ``{"changed": ["mounts", "state"]}``. Ask ``status`` or ``source show``
+   then for what is new. The words are ``start`` (the first line), ``mounts``, ``state`` (what
+   is published, and what was last sealed here), ``source`` (the source folder) and
+   ``configuration``. Files elsewhere, to which a link in the source folder leads, count only if
+   they are changed in a way that the folder shows, and udevmon's configuration does not.
+
 ``--json``
    Print JSON.
 
 JSON: ``target`` as in ``start``; ``configuration``, what is wrong with
 ``config.toml``, empty if nothing is; ``ssh_keys_problem``, why it is not known which SSH
-keys boundvault added, empty if it is; ``others`` and ``drives``.
+keys boundvault added, empty if it is; ``others`` and ``drives``. ``key`` tells of this
+computer's own key: ``none`` if ``config.toml`` names none, ``open`` if it can be had now,
+``missing`` if not, null if the configuration cannot be used. ``automatic``: whether udevmon
+has boundvault's action, null if it does not say.
 
 ``others`` are the drives that are in and not in use, null if they cannot be listed. Each
 has ``id`` (null if it has none), ``mountpoint``, ``problem`` and ``advice`` (texts for
-people) and ``state``: ``not-sealed``, ``not-trusted``, ``failed`` (such as a seal that was
+people), ``name`` and ``label`` as below, ``signer_key`` and ``state``: ``not-sealed``, ``not-trusted``, ``failed`` (such as a seal that was
 interrupted, or a drive that does not answer within 5 seconds) or ``not-started`` (it is
-trusted, but no service runs for it).
+trusted, but no service runs for it). ``signer_key`` is the fingerprint of the key that a
+``not-trusted`` drive names, else null. Nobody has verified it.
 
 ``drives`` are those in use, and those that left something behind. A drive whose host key is
 missing, or that has nothing for this computer, is in use too. Each has ``id``,
 ``mountpoint``, ``running`` (its service runs), ``ready`` (everything was
 published and the programs ran), ``signer``, ``sequence``, ``sealed_again`` (whether
 the drive has another seal now, null if that cannot be told), ``problem`` (why the host key
-is missing, else empty), ``bundles``, ``actions`` and ``locked`` as in
-``start``, and what it has published: ``files``, ``variables`` and
+is missing, else empty), ``name`` (in the source folder, null if there is none or it does not
+list the drive), ``label`` (of the file system, null if it has none or the drive has gone),
+``bundles``, ``actions``, ``hooks`` and ``locked`` as in ``start``, and what it has published: ``files``, ``variables`` and
 ``ssh_keys`` (public halves). ``kept`` lists what it would publish if another
 drive did not have it: ``type`` (``file`` or ``env``), ``name``, ``drive`` (who
 has it, null if that drive has gone) and ``differs`` (whether the contents

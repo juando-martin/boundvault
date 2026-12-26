@@ -49,9 +49,12 @@ def service_command(mountpoint, key, settings, unit):
                           mountpoint])]
 
 
-def launch(mountpoint, settings):
-    """Returns at once. NotSealed means there is nothing to do."""
+def launch(mountpoint, settings, expected=None):
+    """Returns at once. NotSealed means there is nothing to do. Only the drive `expected`, as
+    text, is started, if that is given."""
     mountpoint = os.path.realpath(mountpoint)
+    if expected is not None:
+        drive.expect(drive.identity(mountpoint), expected)
     if not (os.path.isdir(mountpoint) and os.access(mountpoint, os.X_OK)):
         raise NotSealed("not a folder that this user can enter")    # /boot/efi, say
     folder = drive.open_folder(mountpoint)
@@ -59,7 +62,9 @@ def launch(mountpoint, settings):
         drive.read_header(folder)           # only that there is one; the service verifies it
     finally:
         os.close(folder)
-    key = state.drive_key(drive.identity(mountpoint))
+    identity = drive.identity(mountpoint)
+    drive.expect(identity, expected)        # the service refuses any other than this
+    key = state.drive_key(identity)
     unit = f"boundvault-{key}-{secrets.token_hex(4)}.service"
     status, _, err = child.run(service_command(mountpoint, key, settings, unit))
     if status:
@@ -78,16 +83,18 @@ def _ended(unit):
                            and values.get("Job") in (None, "", "0"))
 
 
-def launch_and_wait(mountpoint, settings, seconds):
+def launch_and_wait(mountpoint, settings, seconds, expected=None):
     """Start the service, or have the running one look again, and return its
     record once it has published everything and run the arrived actions."""
     mountpoint = os.path.realpath(mountpoint)
+    if expected is not None:
+        drive.expect(drive.identity(mountpoint), expected)
     os.close(drive.open_folder(mountpoint))
     signers = signing.private_file(settings.signers, "trusted signers", others_may_read=True)
     opened = opening.load(mountpoint, signers, drive.identity(mountpoint), ())  # or say why not
     wanted, mount = serving.fingerprint(opened.raw, settings), watching.mount(mountpoint)
     runtime, idle = state.Runtime(settings.state), 0
-    (key, unit), end = launch(mountpoint, settings), time.monotonic() + seconds
+    (key, unit), end = launch(mountpoint, settings, expected), time.monotonic() + seconds
     while True:
         with runtime.shared() as shared:
             record = shared.state["drives"].get(key)
@@ -109,8 +116,8 @@ def launch_and_wait(mountpoint, settings, seconds):
 
 
 # -- udevmon -------------------------------------------------------------------------
-def _udevmon(options, *argv, data=b""):
-    status, out, err = child.run(["udevmon", *options, *argv], data=data, timeout=60)
+def _udevmon(options, *argv, data=b"", timeout=60):
+    status, out, err = child.run(["udevmon", *options, *argv], data=data, timeout=timeout)
     if status:
         raise Refused("udevmon: " + (err or out).decode("utf-8", "replace").strip()[:500])
     return out.decode("utf-8", "replace")
@@ -128,6 +135,18 @@ def check_udevmon(config=None):
         missing = ["version --json"]
     if missing:
         raise Refused(f"this udevmon is too old: it lacks {', '.join(missing)}")
+
+
+def automatic():
+    """Whether udevmon has our action, so that drives are used by themselves. None if it does
+    not say."""
+    if not shutil.which("udevmon"):
+        return False
+    try:
+        return any(entry.get("name") == DROP_IN and entry.get("enabled") is not False
+                   for entry in json.loads(_udevmon([], "actions", "list", "--json", timeout=10)))
+    except (Refused, ValueError, AttributeError, TypeError):
+        return None
 
 
 def udevmon_action(install, *, config=None, dry_run=False):

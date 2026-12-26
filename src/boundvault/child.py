@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import select
+import selectors
 import signal
 import socket
 import subprocess
@@ -139,26 +140,62 @@ def run(argv, *, data=b"", fds=(), timeout=30, env=None):
     stopped with everything it started when the time is up or `check` raises."""
     process = _start(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                      pass_fds=fds, env={**os.environ, "LC_ALL": "C", **(env or {})})
-    end = time.monotonic() + timeout
     try:
-        while True:
-            if check:
-                check()
-            try:
-                out, err = process.communicate(data, timeout=STEP)
-                return process.returncode, out, err
-            except subprocess.TimeoutExpired:
-                data = None                     # already being sent
-                if time.monotonic() > end:
-                    raise Refused(f"{argv[0]} did not finish in {timeout} seconds") from None
-    except BaseException:
-        _stop(process)
-        with contextlib.suppress(subprocess.TimeoutExpired, ValueError, OSError):
-            process.communicate(timeout=1)      # a helper that left the group may hold on
+        out, err = _converse(process, data, time.monotonic() + timeout)
+        return process.returncode, out, err
+    except _TooLong:
+        raise Refused(f"{argv[0]} did not finish in {timeout} seconds") from None
+    finally:
+        if process.returncode is None:
+            _stop(process)
         for pipe in (process.stdin, process.stdout, process.stderr):
-            with contextlib.suppress(OSError):
-                pipe.close()
-        raise
+            pipe.close()                    # also if a helper that left the group has them
+
+
+class _TooLong(Exception):
+    pass
+
+
+def _converse(process, data, end):
+    """Give `data` to a program and take (stdout, stderr) until it has ended; `check` is called
+    every STEP seconds. Not Popen.communicate: when that is called again after its timeout, some
+    versions of Python never send the rest of the data."""
+    left, taken, following = memoryview(data), {process.stdout: [], process.stderr: []}, 0
+
+    def look():
+        nonlocal following
+        if time.monotonic() > end:
+            raise _TooLong
+        if check and time.monotonic() >= following:
+            check()
+            following = time.monotonic() + STEP
+    with selectors.DefaultSelector() as ready:
+        os.set_blocking(process.stdin.fileno(), False)
+        ready.register(process.stdin, selectors.EVENT_WRITE)
+        for pipe in taken:
+            ready.register(pipe, selectors.EVENT_READ)
+        while ready.get_map():
+            look()
+            for found, _ in ready.select(STEP):
+                pipe, part = found.fileobj, b""
+                if pipe is process.stdin:
+                    with contextlib.suppress(BlockingIOError):
+                        try:
+                            left = left[os.write(found.fd, left[:65536]):] if left else left
+                        except BrokenPipeError:     # it wants no more
+                            left = left[:0]
+                    part = left
+                else:
+                    part = os.read(found.fd, 65536)
+                    taken[pipe].append(part)
+                if not part:
+                    ready.unregister(pipe)
+                    pipe.close()
+    while True:
+        look()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(STEP)
+            return tuple(b"".join(parts) for parts in taken.values())
 
 
 def run_answering(argv, data, answer, timeout=120):

@@ -4,6 +4,7 @@ import base64
 import binascii
 import contextlib
 import getpass
+import hashlib
 import os
 import re
 import shlex
@@ -46,6 +47,16 @@ def signature_key(signature):
     except (ValueError, struct.error, binascii.Error):
         raise Refused("the header's signature is damaged") from None
     return base64.b64encode(key).decode()
+
+
+def fingerprint(raw):
+    """The fingerprint of the key that a header file says it is signed with, as ssh-keygen
+    shows it, or None. Nothing is verified: anyone can write any key there."""
+    try:
+        blob = base64.b64decode(signature_key(split(raw)[1]))
+    except Refused:
+        return None
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
 def signer_name(key, signers):
@@ -123,6 +134,10 @@ def _in_memory(script):
             os.close(fd)
 
 
+def _question(key, purpose):
+    return f"boundvault: passphrase of the signing key {key}, {purpose}:"
+
+
 @contextlib.contextmanager
 def _saying(program, key, purpose):
     """(variables, fds) that make ssh-keygen's window say whose passphrase it
@@ -130,7 +145,7 @@ def _saying(program, key, purpose):
 
     A script that runs `program` with other words, in memory only. The wording is
     promised to other programs (integration.rst)."""
-    asks = f"boundvault: passphrase of the signing key {key}, {purpose}:"
+    asks = _question(key, purpose)
     script = f"""#!/bin/sh
 case $1 in
 "Enter passphrase"*) set -- {shlex.quote(asks)} ;;
@@ -196,12 +211,43 @@ def _sign_with(argv, text, key, passphrase):
     return out if not status and out.startswith(BEGIN) else None
 
 
+def _command(key):
+    return ["ssh-keygen", "-q", "-Y", "sign", "-n", NAMESPACE, "-f", key]
+
+
+def may_ask(key):
+    """Whether signing may need a passphrase or a token's PIN, unless an SSH agent has it."""
+    return b" sk-" in own_signers(key) or _has_passphrase(key)
+
+
+def passphrase_once(key, purpose, terminal=True, typed=None, asking=lambda: None):
+    """What to give `sign` for several signatures, so that it is asked for once. `typed`, which
+    was typed for something else, if that is the key's too, or if there is nothing to ask for:
+    no passphrase, an SSH agent that signs, or a token, which must ask by itself. `asking` is
+    called before the question."""
+    if b" sk-" in own_signers(key) or not _has_passphrase(key) or \
+            typed and _sign_with(_command(key), b"try", key, typed):
+        return typed
+    with _in_memory("#!/bin/sh\nexit 1\n") as refuse:
+        if refuse is None:                  # nor could a passphrase be handed on
+            return typed
+        status, _, _ = child.run(_command(key), data=b"try", fds=(refuse,), env={
+            "SSH_ASKPASS": f"/proc/self/fd/{refuse}", "SSH_ASKPASS_REQUIRE": "force"})
+    if not status:
+        return typed
+    asking()
+    answer = ask(_question(key, purpose), terminal)
+    if not _sign_with(_command(key), b"try", key, answer):
+        raise NoPassphrase("the passphrase of the signing key is wrong")
+    return answer
+
+
 def sign(text, key, terminal=True, purpose="to sign", passphrase=None):
     """The signature block for `text`. ssh-keygen asks for a passphrase itself,
     so it keeps the terminal and has no time limit. Without `terminal`, for
     programs, it can only use the SSH agent or the askpass program. `passphrase`,
     typed for something else, is tried first."""
-    argv = ["ssh-keygen", "-q", "-Y", "sign", "-n", NAMESPACE, "-f", key]
+    argv = _command(key)
     if passphrase:
         done = _sign_with(argv, text, key, passphrase)
         if done:

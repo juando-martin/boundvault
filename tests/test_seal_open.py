@@ -457,6 +457,16 @@ class Hostile(World):
             self.assertIn("memfd:", os.readlink(path))
             self.assertEqual(pathlib.Path(path).read_bytes(), b"text")
 
+    def test_program_that_takes_its_input_slowly(self):
+        data = os.urandom(3000000)
+        self.assertEqual(child.run(["sh", "-c", "sleep 0.6; cat; echo no >&2; exit 3"], data=data),
+                         (3, data, b"no\n"))
+        self.assertEqual(child.run(["true"], data=data), (0, b"", b""))     # or not at all
+        self.assertEqual(child.run(["sh", "-c", "exec >&- 2>&-; sleep 0.5; exit 4"]), (4, b"", b""))
+        for slow in "sleep 30", "exec >&- 2>&-; sleep 30", "setsid sleep 3 & exec sleep 30":
+            with self.assertRaisesRegex(Refused, "did not finish in 1 seconds"):
+                child.run(["sh", "-c", slow], data=data, timeout=1)
+
     def test_system_without_memory_files(self):
         self.without_memfd()
         before = {p: p.read_bytes() for p in self.top.rglob("*") if p.is_file()}

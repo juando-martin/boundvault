@@ -28,6 +28,16 @@ class NotListed(Refused):
     status, result = 7, "not-listed"
 
 
+class OtherDrive(Refused):
+    """Not the drive that the caller had in mind is mounted there."""
+    result = "other-drive"
+
+
+class NotDone(Refused):
+    """Nothing was wrong with this one, but another one was refused first."""
+    result = "not-done"
+
+
 class CannotSeal(Refused):
     """This computer has no source folder or no signing key."""
     status, result = 8, "cannot-seal"

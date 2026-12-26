@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -225,6 +226,51 @@ class Publishing(Published):
         self.box.set_mounts(one=None)
         self.box.end(service)
         self.assertEqual(self.box.hook_log(), [f"arrived-{DRIVE}", f"withdrawing-{DRIVE}"])
+        self.box.assert_empty()
+
+    def stop(self, *argv, status=0):
+        return json.loads(self.box.command("stop", "--json", *argv, str(self.mount),
+                                           status=status))
+
+    def test_stop_one_drive(self):
+        mount = self.second("other/file")
+        first, second = self.up(), self.up("two", mount)
+        (self.config / "config.toml").write_text("nonsense")
+        self.assertEqual(self.stop("--expect", str(SECOND), status=1)["result"], "other-drive")
+        self.assertIsNone(first.poll())
+        self.assertEqual(self.stop("--expect", str(DRIVE)), {
+            "result": "ok", "error": "", "drives": [{"id": str(DRIVE), "left": None}]})
+        self.box.end(first)
+        self.assertEqual(self.box.files(), ["other", "other/file"])
+        self.assertEqual(self.box.hook_log()[-1], f"withdrawing-{DRIVE}")
+        self.assertIsNone(second.poll())
+        self.assertEqual(self.stop()["result"], "ok")           # it was not in use any more
+        self.assertIn("not in use", self.box.command("stop", str(self.mount)))
+        self.box.set_mounts(two=None)
+        self.box.end(second)
+        self.set_drives()
+        self.assertEqual(self.stop(status=1)["result"], "failed")   # no drive is there
+
+    def test_stop_says_what_is_left(self):
+        service = self.up()
+        folder = self.box.vault / "sync"
+        folder.chmod(0o500)
+        answer = self.stop(status=1)
+        self.assertEqual((answer["result"], answer["drives"][0]["left"]["files"]),
+                         ("incomplete", ["sync/rclone.conf"]))
+        self.assertIn("cannot withdraw", self.box.end(service, status=1))
+        folder.chmod(0o700)
+        self.assertEqual(self.stop()["result"], "ok")
+        self.box.assert_empty()
+
+    def test_stop_after_a_crash(self):
+        service = self.up()
+        service.kill()
+        service.wait()
+        self.box.set_mounts(one=None)
+        self.set_drives()                       # the drive has gone too
+        self.assertEqual(self.stop()["drives"], [{"id": str(DRIVE), "left": None}])
+        self.assertEqual(self.box.hook_log()[-1], f"withdrawing-{DRIVE}")
         self.box.assert_empty()
 
     def test_credentials_are_still_there_for_the_withdrawing_hook(self):
@@ -509,7 +555,7 @@ class Publishing(Published):
         with mock.patch.object(child, "bounded", lambda _, default: default), \
                 mock.patch.dict(os.environ, self.box.env), \
                 mock.patch.object(watching, "MOUNTINFO", self.box.env["BV_MOUNTINFO"]):
-            [found] = idle.drives(config.load(), set())
+            [found] = idle.drives(config.load(), set(), drive.mounted())
         self.assertEqual((found["state"], found["problem"]),
                          ("failed", "the drive does not answer"))
 
@@ -575,6 +621,125 @@ class Publishing(Published):
         self.assertIsNone(json.loads(self.box.command("seal", "--json", str(self.mount)))["in_use"])
         self.assertIn("is not known", self.box.command("seal", str(self.mount)))
         self.box.vault.chmod(0o700)
+
+    def test_status_names_drives_and_the_key(self):
+        def answer():
+            return json.loads(self.box.command("status", "--json"))
+        self.box.set_mounts(one=self.mount)
+        self.script("udevmon", 'echo \'[{"name": "boundvault", "enabled": true}]\'')
+        found = answer()
+        [other] = found["others"]
+        self.assertEqual((other["name"], other["label"], other["signer_key"]),
+                         ("daily", "KEYS", None))
+        self.assertEqual((found["key"], found["automatic"]), ("open", True))
+        self.assertIn(f"drive daily, {DRIVE}", self.box.command("status"))
+        self.trust(self.ssh_key("other"))
+        [other] = answer()["others"]
+        printed = sh("ssh-keygen", "-lf", f"{self.key}.pub").decode().split()[1]
+        self.assertEqual((other["state"], other["signer_key"]), ("not-trusted", printed))
+        self.trust(self.key)
+        self.script("arrived", "exit 3")
+        service = self.box.serve(self.mount)
+        self.box.wait(lambda: any(d["ready"] for d in answer()["drives"]))
+        shown = self.shown()
+        self.assertEqual((shown["name"], shown["label"]), ("daily", "KEYS"))
+        self.assertEqual([h["status"] for h in shown["hooks"]], [3])
+        self.assertIn("hook: ", self.box.command("status"))
+        (self.top / "host.key").rename(self.top / "away")
+        self.script("udevmon", "echo '[]'")
+        shutil.rmtree(self.root)                    # a computer without a source folder
+        found = answer()
+        self.assertEqual((found["key"], found["automatic"], found["drives"][0]["name"]),
+                         ("missing", False, None))
+        (self.config / "config.toml").write_text("")
+        self.script("udevmon", "exit 1")
+        found = answer()
+        self.assertEqual((found["key"], found["automatic"]), ("none", None))
+        (self.config / "config.toml").write_text("nonsense")
+        self.assertIsNone(answer()["key"])
+        self.box.set_mounts(one=None)
+        self.box.end(service)
+
+    def test_status_watch(self):
+        watcher = subprocess.Popen([sys.executable, LAUNCHER, "status", "--watch"], text=True,
+                                   env=self.box.env, stdout=subprocess.PIPE)
+        lines = []
+        reader = threading.Thread(target=lambda: lines.extend(iter(watcher.stdout.readline, "")))
+        reader.start()
+
+        def told(word):
+            self.box.wait(lambda: any(word in json.loads(line)["changed"] for line in lines))
+            time.sleep(0.5)
+            lines.clear()
+        try:
+            told("start")
+            self.box.set_mounts(one=self.mount)
+            told("mounts")
+            self.box.command("status", "--json")
+            self.box.command("source", "show", "--json")
+            time.sleep(0.5)
+            self.assertEqual(lines, [])             # looking changes nothing
+            self.write(self.root / "bundles/cloud/token", SECRET + "2")
+            told("source")
+            self.write(self.root / "bundles/more/bundle.toml", "")
+            told("source")
+            shutil.rmtree(self.root / "bundles/more")
+            self.box.command("seal", "--json", str(self.mount))
+            told("state")
+            self.trust(self.ssh_key("other"))
+            told("configuration")
+            (self.config / "config.toml").write_text("nonsense")
+            told("configuration")
+            self.assertIsNone(watcher.poll())
+        finally:
+            watcher.terminate()
+            watcher.wait()
+            reader.join()
+            watcher.stdout.close()
+
+    def test_status_watch_ends_with_its_reader(self):
+        with subprocess.Popen([sys.executable, LAUNCHER, "status", "--watch"], text=True,
+                              env={**self.box.env, "BV_INTERVAL": "60"}, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as watcher:
+            self.assertIn("start", watcher.stdout.readline())
+            watcher.stdout.close()
+            self.assertEqual((watcher.wait(5), watcher.stderr.read()), (0, ""))
+
+    def test_which_drives_can_be_unplugged(self):
+        """As lsblk shows them. A USB port of unknown kind has HOTPLUG off."""
+        def disk(*inside, **values):
+            return {"serial": "S", "uuid": None, "label": None, "hotplug": False, "rm": False,
+                    "tran": None, "mountpoints": [None], **values, "children": list(inside)}
+
+        def at(*places, **values):
+            return disk(uuid="U", mountpoints=list(places), **values)
+        port = {"rm": True, "tran": "usb"}
+        for devices, removable in (
+                ([disk(at("/m/a"), **port)], {"/m/a": True}),
+                ([at("/m/a", **port)], {"/m/a": True}),                 # without partitions
+                ([disk(at("/m/a", rm=True), rm=True)], {"/m/a": True}),
+                ([disk(at("/m/a"), tran="usb")], {"/m/a": True}),       # a USB hard disk
+                ([disk(at("/m/a", hotplug=True), hotplug=True)], {"/m/a": True}),
+                ([disk(disk(at("/m/a")), **port)], {"/m/a": True}),     # encrypted
+                ([disk(at("/m/a"), tran="sata"), disk(at("/m/b"), **port)],
+                 {"/m/a": False, "/m/b": True}),
+                ([disk(at("/m/a"), tran="nvme")], {"/m/a": False}),
+                ([disk(at("/boot"), disk(at("/"), at("/m/a")), **port)],    # the running system
+                 {"/boot": False, "/": False, "/m/a": False})):
+            self.write(self.top / "lsblk.json", json.dumps({"blockdevices": devices}))
+            self.assertEqual({one.place: one.removable for one in drive.mounted()}, removable)
+
+    def test_an_empty_stick_in_a_port_of_unknown_kind(self):
+        stick = self.top / "empty"
+        stick.mkdir()
+        self.box.set_mounts(two=stick)
+        self.write(self.top / "lsblk.json", json.dumps({"blockdevices": [
+            {"serial": "SER456", "hotplug": False, "rm": True, "tran": "usb",
+             "mountpoints": [None], "children": [
+                 {"uuid": "BEEF-0001", "hotplug": False, "rm": True, "tran": None,
+                  "mountpoints": [str(stick)]}]}]}))
+        [found] = json.loads(self.box.command("status", "--json"))["others"]
+        self.assertEqual((found["id"], found["state"]), (str(SECOND), "not-sealed"))
 
     def test_status_names_a_wrong_configuration(self):
         self.assertEqual(json.loads(self.box.command("status", "--json"))["configuration"], "")

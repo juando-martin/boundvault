@@ -180,11 +180,12 @@ def show(root, key, state, mountpoint=None, recipients=()):
 
 
 def _drive_add(drives, step):
-    rules.table(step, "drive-add", ("do", "name", "mountpoint"))
+    rules.table(step, "drive-add", ("do", "name", "mountpoint"), ("expect",))
     folder, name = drives.folder, rules.name(step["name"], "drive name")
     if not isinstance(step["mountpoint"], str) or not os.path.isabs(step["mountpoint"]):
         raise Refused("drive-add: mountpoint must be an absolute path")
     identity = drive.identity(step["mountpoint"])
+    drive.expect(identity, step.get("expect"))
     listed = folder.listed(identity)
     if listed not in (None, name):
         raise Refused(f"this drive is already listed as {listed}")
@@ -222,15 +223,26 @@ def _drive_set(drives, step):
     return done
 
 
-_STEPS = {"drive-add": _drive_add, "drive-set": _drive_set}
+def _drive_remove(drives, step):
+    rules.table(step, "drive-remove", ("do", "name"))
+    gone = drives.folder.drives.pop(rules.name(step["name"], "drive name"), None)
+    return ["take it off the list"] if gone else []
+
+
+_STEPS = {"drive-add": _drive_add, "drive-set": _drive_set, "drive-remove": _drive_remove}
+
+
+def _own_file(root, name):
+    path = os.path.join(root, "drives", f"{name}.toml")
+    if os.path.islink(path):
+        raise Refused(f"{path} is a link: change the file that it names by hand")
+    return path
 
 
 def _write(root, name, data):
     """Each file whole; the temporary one is outside drives/, where only
     NAME.toml files belong."""
-    path = os.path.join(root, "drives", f"{name}.toml")
-    if os.path.islink(path):
-        raise Refused(f"{path} is a link: change the file that it names by hand")
+    path = _own_file(root, name)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     ordered = {k: data[k] for k in ("bundles", "actions", "drive") if k in data}
     files.replace(path, tomlfile.dumps(ordered).encode(), os.path.join(root, ".drive.new"))
@@ -255,11 +267,18 @@ def apply(root, key, state, steps, dry_run=False):
                             "text": f"drive {step['name']}: "
                                     + (", ".join(done) or "nothing to change")})
         folder.check_bundles()
-        reports = [drives.report(name) for name in dict.fromkeys(c["name"] for c in changes)]
+        reports = [drives.report(name) for name in dict.fromkeys(c["name"] for c in changes)
+                   if name in folder.drives]
+        gone = [_own_file(root, name) for name in before if name not in folder.drives]
+        changed = [name for name in folder.drives if folder.drives[name] != before.get(name)]
+        for name in changed:
+            _own_file(root, name)               # nothing is written if one of them is refused
         if not dry_run:
-            for report in reports:
-                name = report["name"]
-                if folder.drives[name] != before.get(name):
-                    _write(root, name, folder.drives[name])
+            for name in changed:
+                _write(root, name, folder.drives[name])
+            # Last: an interruption may leave a drive listed under two names, which the same
+            # steps again put right, but never one that is not listed any more.
+            for path in gone:
+                os.unlink(path)
     return {"dry_run": dry_run, "contents_checked": not drives.unknown, "changes": changes, "drives": reports,
             "seal_again": [r["name"] for r in reports if r["seal_needed"]]}

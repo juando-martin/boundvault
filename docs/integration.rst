@@ -215,6 +215,21 @@ Calling the commands
        ``sealed_again`` and ``problem`` for each of its drives.
    * - ``seal-in-use``
      - ``in_use`` in ``seal``. Sealing changes nothing in what is published.
+   * - ``source-drive-remove``
+     - The step ``drive-remove`` in ``source apply``.
+   * - ``expect``
+     - ``--expect`` of ``seal``, ``start`` and ``stop``, and ``expect`` in ``drive-add``.
+   * - ``stop``
+     - ``stop``.
+   * - ``status-details``
+     - ``key`` and ``automatic`` in ``status``, ``name`` and ``label`` of every drive, ``hooks``
+       of those in use and ``signer_key`` of the others.
+   * - ``seal-several``
+     - ``seal`` with several mount points.
+   * - ``seal-progress``
+     - ``seal --json --progress``, and ``cancelled``.
+   * - ``status-watch``
+     - ``status --watch``.
    * - ``questions``
      - The wording of the questions for a passphrase, below.
 

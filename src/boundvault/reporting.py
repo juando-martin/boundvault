@@ -7,14 +7,16 @@ FEATURES = ("actions", "action-reason", "action-command", "inspect-json", "statu
             "start-wait", "start-json", "exit-statuses", "key-retry", "udevmon-action",
             "target", "source-show", "source-apply", "seal-json",
             "inspect-files", "source-self", "kept", "source-encrypt", "source-put",
-            "locked-files", "source-new-key", "locked-write", "locked-check", "questions", "status-others",
-            "seal-in-use")
+            "locked-files", "source-new-key", "locked-write", "locked-check", "questions",
+            "status-others", "seal-in-use", "source-drive-remove", "expect", "stop",
+            "status-details", "seal-several", "seal-progress",
+            "status-watch")
 #: The exit status for each `result` word.
 STATUS = {"ok": 0, "incomplete": 1, "action-failed": 1, "failed": 1, "exists": 1,
           "different": 1, "not-registered": 1, "not-written": 1, "key-not-on-drive": 1,
-          "unusable": 1, "not-sealed": 3,
+          "unusable": 1, "other-drive": 1, "not-done": 1, "not-sealed": 3,
           "not-trusted": 4, "not-for-this-computer": 5, "key-not-available": 6, "not-listed": 7,
-          "cannot-seal": 8, "no-passphrase": 9}
+          "cannot-seal": 8, "no-passphrase": 9, "cancelled": 130}
 
 
 def result(bundles, actions=(), locked=()):

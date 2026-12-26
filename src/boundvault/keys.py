@@ -47,6 +47,18 @@ def _secret_service(name, source, _path):
 _TYPES = {"file": _file, "secretservice": _secret_service}
 
 
+def condition(config):
+    """How this computer's key is, in one word: `none` if no source is set, `open` if it can
+    be had, else `missing`."""
+    if not config.identity:
+        return "none"
+    try:
+        host_key(config)
+        return "open"
+    except Refused:
+        return "missing"
+
+
 def host_key(config, wait=None):
     """The identity from the first source that has it. `wait` sleeps a little
     and is false when a source that is not ready is not to be waited for."""

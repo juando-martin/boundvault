@@ -12,7 +12,7 @@ from unittest import mock
 
 from helpers import DRIVE, SECRET, World, sh
 
-from boundvault import cli, drive, sealing, signing
+from boundvault import cli, drive, editing, sealing, signing
 
 OTHER = drive.Identity("SER999", "FFFF-0001")
 
@@ -60,6 +60,75 @@ class Commands(World):
     @staticmethod
     def set(name="daily", **lists):
         return {"do": "drive-set", "name": name, **lists}
+
+
+class Expect(Commands):
+    OTHER = f"{DRIVE.serial}:BEEF-0001"
+
+    def test_seal(self):
+        before = self.header.read_bytes() if self.header.exists() else None
+        for dry in ((), ("--dry-run",)):
+            status, answer = self.json("seal", "--json", *dry, "--expect", self.OTHER, self.mount)
+            self.assertEqual((status, answer["result"]), (1, "other-drive"))
+        self.assertEqual(self.header.read_bytes() if self.header.exists() else None, before)
+        self.assertEqual(self.json("seal", "--json", "--expect", DRIVE, self.mount)[0], 0)
+
+    def test_drive_add(self):
+        (self.root / "drives/daily.toml").unlink()
+        self.not_applied("another drive", {**self.add(), "expect": self.OTHER})
+        self.assertTrue(self.apply({**self.add(), "expect": str(DRIVE)})["changes"][0]["changed"])
+
+
+class Remove(Commands):
+    REMOVE = {"do": "drive-remove", "name": "daily"}
+
+    def test_taken_off_the_list(self):
+        before = self.tree()
+        self.assertEqual(self.apply(self.REMOVE, dry=True)["changes"][0]["changed"], True)
+        self.assertEqual(self.tree(), before)
+        answer = self.apply(self.REMOVE)
+        self.assertEqual((answer["drives"], answer["seal_again"]), ([], []))
+        self.assertEqual(answer["changes"], [{"do": "drive-remove", "name": "daily",
+                                              "changed": True,
+                                              "text": "drive daily: take it off the list"}])
+        self.assertEqual(self.show()["drives"], [])
+        self.assertFalse(self.apply(self.REMOVE)["changes"][0]["changed"])     # it is so already
+        self.assertEqual(self.json("seal", "--json", self.mount)[0], 7)
+
+    def test_another_name_in_one_go(self):
+        [old] = self.show()["drives"]
+        self.apply(self.REMOVE, self.add("weekly"), self.set("weekly", add_bundles=["cloud"]))
+        [new] = self.show()["drives"]
+        self.assertEqual((new["name"], new["serial"], new["fs_uuid"]),
+                         ("weekly", old["serial"], old["fs_uuid"]))
+
+    def test_all_or_nothing(self):
+        self.not_applied("no bundle", self.REMOVE, self.add("weekly"),
+                         self.set("weekly", add_bundles=["nothing"]))
+        self.not_applied("drive-remove", {**self.REMOVE, "mountpoint": "/x"})
+
+    def test_refused_before_anything_is_taken_off(self):
+        self.drive([], "spare", type(DRIVE)("SER456", "BEEF-0001"))
+        path = self.root / "drives/spare.toml"
+        path.rename(self.top / "mine.toml")
+        path.symlink_to(self.top / "mine.toml")
+        self.not_applied("is a link", self.REMOVE, self.set("spare", add_bundles=["cloud"]))
+
+    def test_interrupted_between_the_two_names(self):
+        steps = self.REMOVE, self.add("weekly"), self.set("weekly", add_bundles=["cloud"])
+        with mock.patch.object(editing.os, "unlink", side_effect=KeyboardInterrupt), \
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(
+                    json.dumps(steps).encode()))):
+            self.assertEqual(cli.main(["source", "apply"]), 130)
+        self.assertEqual(len(list((self.root / "drives").iterdir())), 2)
+        self.apply(*steps)
+        self.assertEqual([d["name"] for d in self.show()["drives"]], ["weekly"])
+
+    def test_a_link_is_left_to_the_user(self):
+        path = self.root / "drives/daily.toml"
+        path.rename(self.top / "mine.toml")
+        path.symlink_to(self.top / "mine.toml")
+        self.not_applied("is a link", self.REMOVE)
 
 
 class Apply(Commands):
@@ -138,7 +207,7 @@ class Apply(Commands):
         self.not_applied("action name is not valid", self.set(add_actions=["../a"]))
         self.not_applied("drive name is not valid", self.add("My Stick"))
         self.not_applied("unknown 'add_action'", self.set(add_action=["a"]))
-        self.not_applied("a step must be", good, {"do": "drive-remove", "name": "daily"})
+        self.not_applied("a step must be", good, {"do": "drive-rename", "name": "daily"})
         self.not_applied("a step must be", "daily")
         self.not_applied("a step must be", {"do": ["drive-add"]})
         self.not_applied("must be a list")

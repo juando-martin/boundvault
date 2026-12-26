@@ -303,6 +303,16 @@ def read(root):
     return Folder(root, hosts, drives)
 
 
+def names(root):
+    """{SERIAL:FS_UUID: name} of the drives that a source folder lists; empty if there is none
+    or it cannot be read."""
+    try:
+        folder = read(root) if root else None
+        return {str(folder.identity(name)): name for name in folder.drives} if folder else {}
+    except Refused:
+        return {}
+
+
 def plan(root, identity, key=None):
     """Read and check everything `identity`'s seal needs. Writes nothing. With
     encrypted payloads and no `key`, the plan is `locked`."""

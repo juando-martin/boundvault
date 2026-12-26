@@ -6,7 +6,7 @@ import os
 import signal
 import time
 
-from . import (NotSealed, Refused, actions, child, config, drive, header, keys, locked, notices,
+from . import (NotSealed, OtherDrive, Refused, actions, child, config, drive, header, keys, locked, notices,
                opening, signing, state, watching)
 from .desktop import Desktop, for_programs, is_stopping
 from .notices import log, problem
@@ -495,17 +495,20 @@ def withdraw_leftovers(runtime, except_for=None):
     """Undo what services that no longer run left behind."""
     with runtime.shared() as shared:
         drives = shared.drives() - {except_for}
-    clean = True
-    for key in drives:
-        lock = runtime.try_drive(key)
-        if lock is not None:
-            try:
-                with runtime.shared() as shared:
-                    record = shared.state["drives"].get(key)
-                clean = Publisher(runtime, key).withdraw(_why_left(record, "stopped")) and clean
-            finally:
-                os.close(lock)
-    return clean
+    return all([_withdraw_left(runtime, key) for key in drives])
+
+
+def _withdraw_left(runtime, key):
+    """What one drive's service left. True too if another one has the drive now."""
+    lock = runtime.try_drive(key)
+    if lock is None:
+        return True
+    try:
+        with runtime.shared() as shared:
+            record = shared.state["drives"].get(key)
+        return Publisher(runtime, key).withdraw(_why_left(record, "stopped"))
+    finally:
+        os.close(lock)
 
 
 def cleanup_drive(settings, key):
@@ -549,6 +552,29 @@ def _stop_service(runtime, key, wait):
             return                          # it has ended, and the drive came in again
         time.sleep(0.1)
     os.close(lock)
+
+
+def stop(settings, mountpoint, expected=None, wait=600):
+    """Withdraw what the drive mounted there has published, or one that was mounted there and
+    left something behind. Returns {SERIAL:FS_UUID: key} of those that were meant."""
+    runtime, place = state.Runtime(settings.state), os.path.realpath(mountpoint)
+    with runtime.shared() as shared:
+        meant = {r["identity"]: k for k, r in shared.state["drives"].items()
+                 if r["mountpoint"] == place}
+    try:
+        identity = drive.identity(place)
+        meant[str(identity)] = state.drive_key(identity)
+    except Refused:
+        if not meant:
+            raise
+    if expected is not None:
+        if expected not in meant:
+            raise OtherDrive(f"another drive is mounted there: {', '.join(meant)}, not {expected}")
+        meant = {expected: meant[expected]}
+    for key in meant.values():
+        _stop_service(runtime, key, wait)
+        _withdraw_left(runtime, key)
+    return meant
 
 
 def cleanup(settings, wait=600):

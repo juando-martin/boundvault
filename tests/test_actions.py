@@ -373,6 +373,17 @@ class Actions(Session):
         self.assertEqual(self.wait_json()["result"], "ok")      # another registration too
         self.assertEqual(self.box.hook_log()[-1], "down-changed")
 
+    def test_start_expects_a_drive(self):
+        self.systemd()
+        self.box.set_mounts(one=self.mount)
+        for argv in (("--wait", "--json"), ()):
+            out = self.box.command("start", *argv, "--expect", "SER999:BEEF-0001", self.mount,
+                                   status=1)
+            self.assertEqual("other-drive" in out, bool(argv))
+        self.assertEqual(self.box.hook_log(), [])
+        out = self.json("start", "--wait", "--expect", str(DRIVE), self.mount)
+        self.assertEqual(out["result"], "ok")
+
     def test_start_and_wait_tells_what_another_drive_has(self):
         self.systemd()
         mount = self.second()
@@ -469,7 +480,8 @@ class Actions(Session):
 
     def test_status_and_version(self):
         self.assertEqual(self.json("status"), {"drives": [], "others": [], "configuration": "",
-                                               "ssh_keys_problem": "", "target": False})
+                                               "ssh_keys_problem": "", "target": False,
+                                               "key": "open", "automatic": None})
         self.script("systemctl", "echo LoadState=loaded")
         self.assertTrue(self.json("status")["target"])
         self.manager(f"SSH_AUTH_SOCK={self.box.env['SSH_AUTH_SOCK']}")
