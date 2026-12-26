@@ -98,10 +98,44 @@ def _create(folder, name, data):
     """A new file, never over an existing one, flushed to the drive."""
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o644, dir_fd=folder)
-    with os.fdopen(fd, "wb") as file:
-        file.write(data)
-        file.flush()
-        os.fsync(fd)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(fd)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name, dir_fd=folder)
+        raise
+
+
+def _check(folder, name, data):
+    """Refused if the drive does not have what was just written and flushed, as far as the
+    kernel lets us see the drive and not its own memory."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=folder)
+    with os.fdopen(fd, "rb") as file:
+        files.forget(fd)
+        if file.read(len(data) + 1) != data:
+            raise Refused("the drive does not give back what was written: do not trust it. What "
+                          "it had before was not changed")
+
+
+def _create_all(folder, new):
+    """Write the new files and look at them. If one fails, none of them stays: each try would
+    leave the drive less room for the next."""
+    done = []
+    try:
+        for name, data in new.items():
+            _create(folder, name, data)
+            done.append(name)
+        _flush(folder)
+        for name, data in new.items():
+            _check(folder, name, data)
+    except BaseException:
+        for name in done:
+            with contextlib.suppress(OSError):
+                os.unlink(name, dir_fd=folder)
+        raise
 
 
 def _flush(folder):
@@ -116,12 +150,9 @@ def _write(top, raw, bundles):
         os.mkdir(drive.FOLDER, 0o755, dir_fd=top)
     folder = drive.open_folder(top)
     try:
-        for name, data in bundles.items():
-            _create(folder, name, data)
         with contextlib.suppress(FileNotFoundError):
             os.unlink(drive.HEADER_NEW, dir_fd=folder)
-        _create(folder, drive.HEADER_NEW, raw)
-        _flush(folder)
+        _create_all(folder, {**bundles, drive.HEADER_NEW: raw})
         # Swapped, not replaced: FAT would free the old header's space while the
         # device still names it, and a pull before the flush leaves no header.
         if not files.exchange(folder, drive.HEADER_NEW, drive.HEADER):

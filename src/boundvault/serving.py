@@ -41,6 +41,13 @@ def up_to_date(report, settings):
                for name, stamp in report.get("stamps", {}).items())
 
 
+def unfinished(report):
+    """Whether something could not be published that another try may publish."""
+    return bool(report.get("problem")) or any(
+        one.get("state") == "partly" for one in report.get("bundles", ())) or any(
+        one.get("problem") for one in report.get("locked", ()))
+
+
 def digest(raw):
     """Of a drive's header, to tell later whether it was sealed again."""
     return hashlib.sha256(raw).hexdigest()
@@ -201,6 +208,8 @@ class Service:
         self._publish(opened)
         with self.runtime.shared() as shared:       # due from now on, also after a crash
             self.watch.check()
+            if self.key not in shared.state["drives"]:
+                return                              # as `_changed` finds too
             new = self._hooks("withdrawing")
             dropped = [h for h in old if {**h, "told": False} not in new]
             self.report["kept"] = self.publisher.kept(shared)
@@ -215,6 +224,8 @@ class Service:
 
     def _save_report(self):
         with self.runtime.shared() as shared:
+            if self.key not in shared.state["drives"]:
+                return                      # a cleanup removed a damaged record: see `_changed`
             self.report["kept"] = self.publisher.kept(shared)
             shared.state["drives"][self.key]["report"] = self.report
             shared.save()
@@ -222,7 +233,7 @@ class Service:
     def _note_kept(self, shared):
         """Another drive took or changed what we have too, or stopped doing so."""
         kept = self.publisher.kept(shared)
-        if kept != self.report["kept"]:                 # saving wakes every service
+        if kept != self.report["kept"] and self.key in shared.state["drives"]:      # saving wakes every service
             self.report["kept"] = kept
             shared.state["drives"][self.key]["report"] = self.report
             shared.save()
@@ -303,10 +314,15 @@ class Service:
             self.again = again
             folder = drive.open_folder(self.mountpoint)
             try:
-                if drive.read_header(folder) != self.raw or config.load() != self.settings:
+                if drive.read_header(folder) != self.raw:
                     return True
             finally:
                 os.close(folder)
+            try:
+                if config.load() != self.settings:
+                    return True
+            except Refused as exc:          # no reason to withdraw what works
+                problem(f"{exc}; the earlier configuration stays in use")
             written = not up_to_date(self.report, self.settings)
         self._check_signer(asked)
         if self.undo_at is not None and time.monotonic() >= self.undo_at:
@@ -315,7 +331,8 @@ class Service:
             return False
         moved = time.monotonic() < self.follow_until and self.publisher.agent_moved()
         waiting = self.retry is not None
-        if (freed or moved or written) and not waiting or waiting and (
+        failed = called and unfinished(self.report)
+        if (freed or moved or written or failed) and not waiting or waiting and (
                 called or self._key_is_there()):
             opened = self._open(ask=called)
             if opened.raw != self.raw:
@@ -515,9 +532,21 @@ def withdraw_leftovers(runtime, except_for=None):
     return all([_withdraw_left(runtime, key) for key in drives])
 
 
+def _take(runtime, key, patience=1):
+    """The lock of a drive whose service has ended, or None if another service has it, or a
+    cleanup for longer than a moment. `status` and others hold it only to look."""
+    end = time.monotonic() + patience
+    while (lock := runtime.try_drive(key)) is None:
+        owner = runtime.owner(key)
+        if owner and child.start_time(owner[0]) == owner[1] or time.monotonic() > end:
+            return None
+        time.sleep(0.05)
+    return lock
+
+
 def _withdraw_left(runtime, key):
     """What one drive's service left. True too if another one has the drive now."""
-    lock = runtime.try_drive(key)
+    lock = _take(runtime, key)
     if lock is None:
         return True
     try:
@@ -532,7 +561,7 @@ def cleanup_drive(settings, key):
     """After a drive's service ended: undo what it left. If another service or
     cleanup of that drive has the lock already, it does this itself (6.1)."""
     runtime = state.Runtime(settings.state)
-    lock = runtime.try_drive(key)
+    lock = _take(runtime, key)
     if lock is None:
         return True
     try:
@@ -552,23 +581,35 @@ def cleanup_drive(settings, key):
         os.close(lock)
 
 
-def _stop_service(runtime, key, wait):
-    """Stop the service that has this drive's lock, and wait until it has withdrawn. A
-    service of an earlier version is only in the shared state, not in its lock."""
-    end, told = time.monotonic() + wait, None
-    while (lock := runtime.try_drive(key)) is None:
-        if time.monotonic() > end:
-            raise Refused("a service does not stop")
-        owner, record = runtime.owner(key), None
-        if not told:
-            with contextlib.suppress(state.Damaged), runtime.shared() as shared:
-                record = shared.state["drives"].get(key)
-            told = next((who for who in (owner, record and (record["pid"], record["started"]))
-                         if who and child.terminate(*who)), None)
-        elif owner and owner != told and child.start_time(owner[0]) == owner[1]:
-            return                          # it has ended, and the drive came in again
+def _stop_services(runtime, wanted, wait):
+    """Tell the services that have the locks of these drives to stop, all at once, and wait
+    until each has withdrawn. Returns the drives whose service did not in time."""
+    end, told, left = time.monotonic() + wait, {}, set(wanted)
+    while True:
+        for key in sorted(left):
+            if _has_stopped(runtime, key, told):
+                left.discard(key)
+        if not left or time.monotonic() > end:
+            return left
         time.sleep(0.1)
-    os.close(lock)
+
+
+def _has_stopped(runtime, key, told):
+    """Whether this drive's service has ended; it is told to, once (`told`). A service of an
+    earlier version is only in the shared state, not in its lock."""
+    lock = runtime.try_drive(key)
+    if lock is not None:
+        os.close(lock)
+        return True
+    owner, record = runtime.owner(key), None
+    if not told.get(key):
+        with contextlib.suppress(state.Damaged), runtime.shared() as shared:
+            record = shared.state["drives"].get(key)
+        told[key] = next((who for who in (owner, record and (record["pid"], record["started"]))
+                          if who and child.terminate(*who)), None)
+        return False
+    # Another one: it has ended, and the drive came in again.
+    return bool(owner) and owner != told[key] and child.start_time(owner[0]) == owner[1]
 
 
 def stop(settings, mountpoint, expected=None, wait=600):
@@ -588,9 +629,11 @@ def stop(settings, mountpoint, expected=None, wait=600):
         if expected not in meant:
             raise OtherDrive(f"another drive is mounted there: {', '.join(meant)}, not {expected}")
         meant = {expected: meant[expected]}
-    for key in meant.values():
-        _stop_service(runtime, key, wait)
+    slow = _stop_services(runtime, meant.values(), wait)
+    for key in set(meant.values()) - slow:
         _withdraw_left(runtime, key)
+    if slow:
+        raise Refused("a service does not stop")
     return meant
 
 
@@ -604,8 +647,9 @@ def cleanup(settings, wait=600):
         if shared.state.pop("crashed", None):
             shared.save()
         drives = shared.drives()
-    for key in sorted(drives | runtime.locked_drives()):
-        _stop_service(runtime, key, wait)
+    for _ in _stop_services(runtime, drives | runtime.locked_drives(), wait):
+        problem("a service does not stop")
+        whole = False
     clean = withdraw_leftovers(runtime) and whole
     with runtime.shared() as shared:
         left = shared.drives()

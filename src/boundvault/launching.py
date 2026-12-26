@@ -73,8 +73,8 @@ def launch_and_wait(mountpoint, settings, seconds, expected=None):
     runtime, idle = state.Runtime(settings.state), 0
     with runtime.shared() as shared:
         before = shared.state["drives"].get(state.drive_key(drive.identity(mountpoint)))
-    if not (before and before["report"].get("problem")):
-        before = None                       # else its service is to try the host key again
+    if not (before and serving.unfinished(before["report"])):
+        before = None                       # else its service is to try again
     (key, unit), end = launch(mountpoint, settings, expected), time.monotonic() + seconds
     while True:
         with runtime.shared() as shared:

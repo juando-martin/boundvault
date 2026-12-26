@@ -67,8 +67,18 @@ class Publisher:
         text = "".join(f"{line}\n" for line in lines)
         if value is not None:
             text += _quoted(name, value)
-        if text:
-            self.runtime.write(path, text.encode("utf-8", "surrogateescape"))
+        data = text.encode("utf-8", "surrogateescape")
+        if data:
+            try:
+                self.runtime.write(path, data)
+            except OSError:
+                if value is not None or not lines:
+                    raise
+                # No room for a second file. To withdraw matters more than to do it whole, and
+                # a shorter text in the same place needs no room.
+                with open(path, "r+b", buffering=0) as file:
+                    file.write(data)
+                    file.truncate()
         else:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(path)
@@ -294,6 +304,8 @@ class Publisher:
             except Refused as exc:
                 problem(f"withdrawing {hook['name']}: {exc}")
             with self.runtime.shared() as shared:
+                if self.key not in shared.state["drives"]:
+                    return                  # a cleanup removed a damaged record meanwhile
                 hooks = shared.state["drives"][self.key]["hooks"]
                 if reason in TEMPORARY:
                     hooks[due[0]]["told"] = True

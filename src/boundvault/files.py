@@ -64,6 +64,13 @@ def read_regular(path, limit, *, what=None, dir_fd=None, follow=True, private=No
     raise Refused(f"{what} is too large")
 
 
+def forget(fd):
+    """Ask the kernel to read the open file from its disk the next time, not from memory. It
+    may not do so, and what was not flushed before stays in memory."""
+    with contextlib.suppress(OSError):
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+
+
 def version(path):
     """Changes whenever the file is written or replaced; None if there is none."""
     try:

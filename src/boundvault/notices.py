@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Messages to the log and, from a service, to the desktop. Never secrets."""
+import contextlib
 import html
+import os
 import sys
 import time
 
@@ -15,7 +17,13 @@ PATIENCE = 60
 
 def log(message):
     """A line on standard error, which is the journal in a service."""
-    print(f"boundvault: {message}", file=sys.stderr, flush=True)
+    try:
+        print(f"boundvault: {message}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):       # its reader has gone, which must stop no service
+        with contextlib.suppress(OSError):
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(nowhere, 2)         # what waits in the buffer goes there
+            os.close(nowhere)
 
 
 def problem(message):

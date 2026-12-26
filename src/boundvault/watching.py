@@ -97,7 +97,10 @@ class Watch:
         self._changes = _changes(folder)
         if self._changes is not None:
             self._poll.register(self._changes, select.POLLIN)
-        self._previous = {n: signal.signal(n, self._stop) for n in (signal.SIGTERM, signal.SIGINT)}
+        # SIGHUP: the terminal of a `serve` by hand was closed. `nohup` ignores it, and so do we.
+        self._previous = {n: signal.signal(n, self._stop)
+                          for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+                          if signal.getsignal(n) != signal.SIG_IGN or n != signal.SIGHUP}
 
     def _stop(self, *_):
         self.stopping = True

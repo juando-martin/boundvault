@@ -211,6 +211,11 @@ class Runtime:
         """Replace a file in the runtime folder. Holding the shared lock, all
         go through one temporary name, so a crash leaves at most that one."""
         fd = os.open(self._new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
-        with os.fdopen(fd, "wb") as file:
-            file.write(data)
-        os.replace(self._new, path)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                file.write(data)
+            os.replace(self._new, path)
+        except OSError:                 # a full memory: the next write must not find it
+            with contextlib.suppress(OSError):
+                os.unlink(self._new)
+            raise
