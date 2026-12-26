@@ -217,6 +217,7 @@ class Removal(unittest.TestCase):
         self.assertNotIn("Last sealed with", dict(lines))
         self.assertIn("still listed for the program sync", notes)
         self.assertIn("stays in use until you stop", notes)
+        self.assertIn("other files, if it has any, are still there, and boundvault does not protect them", notes)
         self.assertNotIn("still accept", notes)
         self.assertNotIn("take it off", row(used(seal_gone=True), sealing=False).reason)
         # Stopped, or plugged in again.

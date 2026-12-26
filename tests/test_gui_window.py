@@ -245,10 +245,10 @@ def case_take_off_emptied(user):
     user.see("Nothing is sealed on the stick any more", "take it off the list, under Details")
     assert not user.button("Seal…") and not user.button("Read it again")
     open_details(user, "spare").clicked()
-    user.see("Take “spare” off the list?", "there is nothing to delete on it", "stays in use until you stop")
+    user.see("Take “spare” off the list?", "Its other files, if it has any, are still there", "stays in use until you stop")
     assert "still accept it" not in user.text()
     user.press("Take it off the list")
-    user.see("spare is off the list", "there is nothing to delete on it")
+    user.see("spare is off the list", "Its other files, if it has any, are still there")
 
 
 def case_take_off_again(user):

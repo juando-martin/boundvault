@@ -372,7 +372,8 @@ GIVEN_UP = ("If you have the stick, delete the folder “boundvault” on it, wh
 def left_on(row):
     """What is left of a stick that is taken off the list, and what to do about it."""
     if row.bare:
-        return "Nothing is sealed on the stick, so there is nothing to delete on it." + (
+        return ("boundvault has nothing on the stick any more. Its other files, if it has any, are still there, and "
+                "boundvault does not protect them.") + (
             " What it brought stays in use until you stop using it or pull it." if row.button == "stop" else "")
     return "Nothing on the stick was changed, and your computers still accept it. " + GIVEN_UP
 
