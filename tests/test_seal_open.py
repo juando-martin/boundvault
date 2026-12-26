@@ -5,6 +5,7 @@ import pathlib
 import pwd
 import shutil
 import stat
+import time
 import unittest
 from unittest import mock
 
@@ -580,8 +581,16 @@ class Tools(World):
         with self.assertRaisesRegex(Refused, "did not finish"):
             child.run(["sh", "-c", f"sleep 60 & echo $! >{self.top}/pid; wait"], timeout=0.5)
         pid = int((self.top / "pid").read_text())
-        status = pathlib.Path(f"/proc/{pid}/stat")
-        self.assertTrue(not status.exists() or status.read_text().split()[2] == "Z")
+
+        def runs():
+            try:
+                return pathlib.Path(f"/proc/{pid}/stat").read_text().split()[2] not in "ZX"
+            except (FileNotFoundError, ProcessLookupError):
+                return False
+        end = time.monotonic() + 10         # it was killed, but a busy computer takes its time
+        while runs() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertFalse(runs())
 
     def test_missing_program(self):
         from boundvault import child

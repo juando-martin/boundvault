@@ -1,9 +1,8 @@
 # boundvault: design
 
-Status: sealing, inspecting, publishing, starting by itself and files that a drive
-unlocks (15) are implemented. Not implemented: `host init`, `prepare`, `join` and
-`approve` (9.2), the window (9.3), and the key sources and item types that are marked
-as later.
+Status: sealing, inspecting, publishing, starting by itself, files that a drive unlocks
+(15) and the window (9.3) are implemented. Not implemented: `host init`, `prepare`,
+`join` and `approve` (9.2), and the key sources and item types that are marked as later.
 
 "The owner" is whoever seals the drives and owns the computers. `kp-sync` stands for
 any program that uses what a drive brings: it synchronises a KeePass database through
@@ -790,7 +789,7 @@ dest = "kp-sync/rclone.conf"
   pulled while the passphrase is asked, and another one is mounted at the same
   place, that one is not touched. It cannot be unmounted meanwhile.
 
-**By command,** for other programs that set up a drive, and later for the window:
+**By command,** for the window and other programs that set up a drive:
 
 - `boundvault source show [--drive MOUNTPOINT]`: hosts, bundles (kinds and
   places, never contents), drives, and whether each drive must be sealed
@@ -860,30 +859,74 @@ hand. S is the sealing computer, N the new one.
 - `boundvault host remove NAME` deletes the host's file and lists the
   secrets to rotate and the drives to seal again.
 
-### 9.3 Graphical interface
+### 9.3 The window
 
-A GTK 3 window, as in udevmon, in an optional package extra; the core never
-imports it.
+`boundvault gui` answers one question on its first page: **is my stick all right, and what do I
+do now?** On the computer that seals, it also seals sticks and sets up new ones. It is one more
+client of the commands, and everything works without it. The manual describes it for its users
+(docs/window.rst).
 
-| Page | Contents |
-|---|---|
-| This computer | what each present drive published, join, withdraw now |
-| Drives | prepare a drive, choose its bundles, seal |
-| Computers | approve, remove, the bundles of each |
-| Secrets | add a file, variable or SSH key to a bundle |
-| Problems | what `status` and `inspect` find, explained, with a fix where there is one |
+**Rules**
 
-A computer that does not seal shows only the first and the last.
+1. **No logic of its own.** Every fact comes from a command with `--json`, every change is a
+   command. What a command could not say, it learned first: `status --watch`, `others`, `stop`,
+   `--expect`, `seal --progress`, several drives in one `seal`, `drive-remove`. The window never
+   reads boundvault's files or a stick.
+2. **No secrets.** The askpass program asks for passphrases, never this window. Contents are
+   never shown.
+3. **Never green without knowing.** What is unknown is shown as unknown, and an old answer as
+   old, with its time.
+4. **At most one button for each stick,** the next useful step.
+5. **Nothing happens by opening it:** no seal, no start and no question without a click.
+6. **A failure stays on the page** with its text and the command, until the next action.
+7. **A seal that writes is not interrupted:** the window does not close then. One that only
+   waits for the passphrase can be cancelled.
 
-- **One more client:** it runs the same commands, with `--json` output, and
-  has no logic or privileges of its own. Everything works without it.
-- **Never shows secret contents,** only names, kinds and sizes.
-- **The signing passphrase** goes to `ssh-keygen` through the user's SSH
-  agent or askpass program, never through this window.
+**A stick's state.** The first line that fits decides. The reason is the command's own text.
 
-**Order of work:** (1) the core, with `prepare`, `join`, `approve` and
-`seal` as guided terminal commands; (2) a small GUI with status, join,
-approve and seal; (3) the Secrets and Computers editors.
+| State | From | Button |
+|---|---|---|
+| Two sticks look the same (serial and UUID) | the same `id` twice | none |
+| Contents were not all withdrawn | `running` false | Clean up |
+| Not trusted, or cannot be used | `others`: `not-trusted`, `failed` | Seal, if it is listed here |
+| Not a boundvault stick | `others`: `not-sealed` | Set up, where sticks are sealed |
+| Not in use | `others`: `not-started` | Use |
+| Getting ready | `ready` false without a `problem` | none |
+| Needs this computer's key | `problem`, `key` | Unlock, or Look again |
+| Must be sealed again | `source show --drive`: `seal_needed` | Seal |
+| What is on it is not what is in use | `sealed_again` | Read it again |
+| In use, but something failed | `bundles`, `locked`, `actions`, `hooks` | Stop using |
+| Another stick already provides some of it | `kept` | Stop using |
+| Nothing on it is for this computer | no bundle `ok` | Stop using |
+| In use | all of the above is known, and good | Stop using |
+
+- A field that the table needs and that is null, missing or of an unknown value gives **Not
+  known**, with the reason. There is no "otherwise all right".
+- **Read it again** runs `inspect` first, and `start` only if the new header is trusted. Else
+  the present contents would be withdrawn for a header that is then refused.
+- A stick is addressed by mount point **and** identity: every change passes `--expect`, so that
+  a stick exchanged since the last look meets nothing.
+- Sticks that are not in are compared with what was last sealed here, and shown so.
+
+**Sealing** is a page, not a chain of dialogs: what will be on the stick (`seal --dry-run`), then
+the steps as they come, then the result and Eject. Several sticks need one passphrase, and one
+that fails does not stop the others.
+
+**Setting up** proposes the bundles and programs of another stick. Only a stick that is not in
+can be named as lost, and never by itself. `source apply --dry-run` shows the change first. If
+the seal then fails, the stick stays listed and says that it must be sealed.
+
+**Inside:** `gui/model.py` turns JSON into rows and has no GTK, so the table is tested without a
+screen. `gui/commands.py` runs the commands of the same installation, without a shell and never
+from the current folder, which may be a stick's. One change runs at a time, and everything is
+read again after it. A seal goes on to its end if the window dies. Text from a stick is shown as
+plain text, without control characters. The core never imports `gui`.
+
+**Decided:** GTK 3 with PyGObject, as in udevmon; found on the system and not installed with
+boundvault; English only; one page instead of tabs.
+
+**Later:** joining a computer (9.2), as commands first; then editors for secrets and computers.
+Until then the window names the page of the manual.
 
 ## 10. Dependencies
 
