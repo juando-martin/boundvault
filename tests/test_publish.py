@@ -2,6 +2,7 @@
 """Publishing and withdrawing, with real processes and a real ssh-agent."""
 import concurrent.futures
 import contextlib
+import io
 import json
 import os
 import pathlib
@@ -15,8 +16,8 @@ from unittest import mock
 
 from helpers import DRIVE, SECRET, World, sh
 
-from boundvault import (Refused, bundle, child, config, drive, idle, publishing, reporting, state,
-                        watching)
+from boundvault import (Refused, bundle, child, cli, config, drive, idle, publishing, reporting,
+                        state, watching)
 
 LAUNCHER = pathlib.Path(__file__).with_name("launcher.py")
 SECOND = drive.Identity("SER456", "BEEF-0001")
@@ -892,17 +893,40 @@ class Publishing(Published):
         first.kill()
         first.wait()
         cleaning = subprocess.Popen([sys.executable, LAUNCHER, "cleanup"], env=self.box.env,
-                                    stdout=subprocess.DEVNULL)
+                                    stdout=subprocess.PIPE, text=True)
         self.box.wait(lambda: len(self.box.hook_log()) == 2)
         service = self.box.serve(self.mount)
         time.sleep(0.6)
         self.assertIsNone(service.poll())
         (self.top / "go").touch()
-        self.assertEqual(cleaning.wait(10), 0)
+        self.assertNotIn("some things", cleaning.communicate(timeout=10)[0])
+        self.assertEqual(cleaning.returncode, 0)
         self.box.wait(lambda: len(self.box.hook_log()) == 3)
         self.box.set_mounts(one=None)
         self.box.end(service)
         self.box.assert_empty()
+
+    def test_drive_that_comes_back_is_not_waited_for(self):
+        self.hooks('echo arrived-$1 >>$HOOKLOG', 'echo withdrawing-$1 >>$HOOKLOG; sleep 1')
+        first = self.up()
+        cleaning = subprocess.Popen([sys.executable, LAUNCHER, "cleanup"], env=self.box.env,
+                                    stdout=subprocess.PIPE, text=True)
+        self.box.wait(lambda: len(self.box.hook_log()) == 2)
+        second = self.box.serve(self.mount)
+        self.assertNotIn("some things", cleaning.communicate(timeout=15)[0])    # either may be first
+        self.assertEqual(cleaning.returncode, 0)
+        self.box.end(first)
+        self.box.wait(lambda: len(self.box.hook_log()) == 3)
+        self.box.set_mounts(one=None)
+        self.box.end(second)
+        self.box.assert_empty()
+
+    def test_cleanup_says_that_a_drive_came_in_meanwhile(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.box.env), contextlib.redirect_stdout(out), \
+                mock.patch.object(state.Runtime, "locked_drives", side_effect=[set(), {"x"}]):
+            self.assertEqual(cli.main(["cleanup"]), 0)
+        self.assertIn("came in meanwhile", out.getvalue())
 
     def test_no_further_arrived_hook_after_the_departure(self):
         config = self.config / "config.toml"
@@ -1055,6 +1079,27 @@ class Publishing(Published):
                 self.assertEqual((outside / "mine").read_text(), "the user's")
                 self.box.command("cleanup")
                 self.box.assert_empty()
+
+    def test_cleanup_of_a_damaged_state_while_a_service_runs(self):
+        """Else it would publish everything again while the cleanup waits for it."""
+        for keys in (True, False):              # an SSH key is recorded elsewhere too
+            with self.subTest(keys=keys):
+                self.box.env["BV_INTERVAL"] = "2"   # the cleanup is there first
+                if not keys:
+                    path = self.root / "bundles/cloud/bundle.toml"
+                    path.write_text(path.read_text().rpartition("[[item]]")[0])
+                    (path.parent / "key").unlink()
+                    self.seal()
+                self.box.hooks.write_text("")
+                service = self.up()
+                self.box.wait(lambda: self.shown()["ready"])
+                time.sleep(0.3)
+                (self.box.vault / "state/shared.json").write_text("{")
+                self.assertIn("damaged", self.failing("cleanup"))
+                service.communicate(timeout=5)      # it lets go of the drive just before it ends
+                self.box.assert_empty()
+                self.box.command("cleanup")
+                self.box.set_mounts(one=None)
 
     def test_service_of_another_drive_is_refused(self):
         self.box.set_mounts(one=self.mount)

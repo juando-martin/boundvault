@@ -119,6 +119,7 @@ class Service:
         while True:
             lock = self.runtime.try_drive(self.key)
             if lock is not None:
+                self.runtime.own(lock)
                 return lock
             with self.runtime.shared() as shared:
                 record = shared.state["drives"].get(self.key)
@@ -531,6 +532,25 @@ def cleanup_drive(settings, key):
         os.close(lock)
 
 
+def _stop_service(runtime, key, wait):
+    """Stop the service that has this drive's lock, and wait until it has withdrawn. A
+    service of an earlier version is only in the shared state, not in its lock."""
+    end, told = time.monotonic() + wait, None
+    while (lock := runtime.try_drive(key)) is None:
+        if time.monotonic() > end:
+            raise Refused("a service does not stop")
+        owner, record = runtime.owner(key), None
+        if not told:
+            with contextlib.suppress(state.Damaged), runtime.shared() as shared:
+                record = shared.state["drives"].get(key)
+            told = next((who for who in (owner, record and (record["pid"], record["started"]))
+                         if who and child.terminate(*who)), None)
+        elif owner and owner != told and child.start_time(owner[0]) == owner[1]:
+            return                          # it has ended, and the drive came in again
+        time.sleep(0.1)
+    os.close(lock)
+
+
 def cleanup(settings, wait=600):
     """Withdraw everything now: stop the running services, then undo what is
     left. True when nothing is."""
@@ -540,16 +560,9 @@ def cleanup(settings, wait=600):
         whole = whole and shared.report_keys()
         if shared.state.pop("crashed", None):
             shared.save()
-        drives = {k: shared.state["drives"].get(k) for k in shared.drives()}
-    for key, record in drives.items():
-        if record and alive(record):
-            os.kill(record["pid"], signal.SIGTERM)
-        end = time.monotonic() + wait
-        while (lock := runtime.try_drive(key)) is None:
-            if time.monotonic() > end:
-                raise Refused("a service does not stop")
-            time.sleep(0.1)
-        os.close(lock)
+        drives = shared.drives()
+    for key in sorted(drives | runtime.locked_drives()):
+        _stop_service(runtime, key, wait)
     clean = withdraw_leftovers(runtime) and whole
     with runtime.shared() as shared:
         left = shared.drives()

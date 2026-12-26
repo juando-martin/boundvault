@@ -456,7 +456,9 @@ def _cleanup(args, settings):
     if args.drive:
         return 0 if serving.cleanup_drive(settings, args.drive) else 1
     clean = serving.cleanup(settings)
-    print("nothing is published" if clean else "some things could not be withdrawn")
+    came = state.Runtime(settings.state).locked_drives()
+    print("some things could not be withdrawn" if not clean else
+          "withdrawn. A drive that came in meanwhile is in use" if came else "nothing is published")
     return 0 if clean else 1
 
 

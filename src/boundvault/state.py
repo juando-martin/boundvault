@@ -14,7 +14,7 @@ import os
 import shutil
 import stat
 
-from . import Refused
+from . import Refused, child
 from .notices import problem
 
 #: The format of both files. Those of another format are refused.
@@ -177,6 +177,35 @@ class Runtime:
     def try_drive(self, key):
         """The drive's lock as a descriptor, or None while another holds it."""
         return self._lock(key, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def locked_drives(self):
+        """The keys of the drives that a service or a cleanup has now, also if the shared
+        state does not tell."""
+        found = set()
+        for name in os.listdir(os.path.join(self.folder, "locks")):
+            if name != "shared":
+                lock = self.try_drive(name)
+                if lock is None:
+                    found.add(name)
+                else:
+                    os.close(lock)
+        return found
+
+    def own(self, lock):
+        """Write into a drive's lock who has it. Unlike the shared state it tells that from
+        the start, before anything is published, and cannot be damaged by what others do."""
+        os.ftruncate(lock, 0)
+        os.pwrite(lock, f"{os.getpid()} {child.start_time(os.getpid())}".encode(), 0)
+
+    def owner(self, key):
+        """(process id, start time) of the service that had this drive's lock last, or None.
+        It may have ended: a cleanup does not write itself down."""
+        try:
+            with open(os.path.join(self.folder, "locks", key), encoding="ascii") as file:
+                pid, started = file.read().split()
+            return int(pid), started
+        except (OSError, ValueError):
+            return None
 
     def write(self, path, data):
         """Replace a file in the runtime folder. Holding the shared lock, all

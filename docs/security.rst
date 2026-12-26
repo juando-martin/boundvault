@@ -68,6 +68,6 @@ Not tried yet
 
 It was tried on systems based on Debian 13 and Ubuntu 22.04, with a virtual FAT stick:
 shutdown, logout, suspend, pulling the stick and a power cut. Suspend was tried on real
-computers too. Not tried: files that a drive unlocks (:ref:`locked-files`) with a real
-stick, and one stick used by two computers at once. The format may still change; every drive must then be sealed
-again.
+computers too. Files that a drive unlocks (:ref:`locked-files`) are in daily use with a real
+stick since December 2026. Not tried: one stick used by two computers at once. The format may
+still change; every drive must then be sealed again.

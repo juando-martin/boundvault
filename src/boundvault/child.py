@@ -94,6 +94,24 @@ def start_time(pid):
         return None
 
 
+def terminate(pid, started):
+    """Ask the process with this id and start time to end. False if it has gone: another
+    one that got its id is never told."""
+    try:
+        fd = os.pidfd_open(pid)
+    except OSError:
+        return False
+    try:
+        if start_time(pid) != started:
+            return False
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        return True
+    except ProcessLookupError:
+        return False
+    finally:
+        os.close(fd)
+
+
 def _start(argv, ending=signal.SIGKILL, terminal=None, **options):
     """Start a program that gets the signal `ending` when we die, so that it
     cannot finish its work (add a key, say) after a cleanup undid it. `terminal`
@@ -192,8 +210,10 @@ def bounded(function, default, seconds=5):
             null = os.open("/dev/null", os.O_RDWR)
             for number in range(3):         # whoever reads our output does not wait for it
                 os.dup2(null, number)
-            os.closerange(3, its)           # nor for anything else that we were given
-            os.closerange(its + 1, os.sysconf("SC_OPEN_MAX"))
+            for number in map(int, os.listdir("/proc/self/fd")):    # nor for anything else
+                if number > 2 and number != its:                    # that we were given
+                    with contextlib.suppress(OSError):
+                        os.close(number)
             with open(its, "w", encoding="utf-8") as file:
                 json.dump(function(), file)
         finally:

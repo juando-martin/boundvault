@@ -13,7 +13,7 @@ import unittest
 from helpers import DRIVE, SECRET, World
 from test_publish import Published
 
-from boundvault import sessions, state, target
+from boundvault import child, sessions, state, target
 
 UDEVMON = shutil.which("udevmon")
 ARRIVED, WITHDRAWING = f"arrived-{DRIVE}", f"withdrawing-{DRIVE}"
@@ -96,6 +96,27 @@ class Login(Session):
         service.send_signal(signal.SIGTERM)
         self.box.end(service)
         self.assertEqual(self.box.hook_log(), [ARRIVED, WITHDRAWING])
+
+    def test_cleanup_stops_a_service_that_waits_for_a_login(self):
+        self.login("")
+        self.box.set_mounts(one=self.mount)
+        service = self.box.serve(self.mount)
+        self.box.wait(lambda: any((self.box.vault / "locks").glob("[0-9a-f]" * 16)))
+        time.sleep(0.5)
+        self.assertIsNone(service.poll())
+        self.assertIn("nothing is published", self.box.command("cleanup"))
+        self.box.end(service)
+        self.login("tty")
+        self.box.assert_empty()
+
+    def test_never_another_process_with_the_same_id(self):
+        with subprocess.Popen(["sleep", "30"]) as process:
+            self.assertFalse(child.terminate(process.pid, "1"))
+            self.assertIsNone(process.poll())
+            started = child.start_time(process.pid)
+            self.assertTrue(child.terminate(process.pid, started))
+            self.assertEqual(process.wait(5), -signal.SIGTERM)
+        self.assertFalse(child.terminate(process.pid, started))
 
     def test_real_sessions_can_be_asked(self):
         asked = sessions.Sessions()

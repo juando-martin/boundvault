@@ -10,8 +10,8 @@ Status: early development. Do not rely on it for real credentials.
 - The format may still change. Every drive must then be sealed again.
 - Tried on systems based on Debian 13 and Ubuntu 22.04, with a virtual FAT stick:
   shutdown, logout, suspend, pulling the stick, power cut. Suspend was tried on real
-  computers too. Not tried: files that a drive unlocks (`boundvault locked`) with a real
-  stick, or one stick used by two computers at once.
+  computers too. Files that a drive unlocks (`boundvault locked`) are in daily use with a
+  real stick since December 2026. Not tried: one stick used by two computers at once.
 - Do not pull the stick before `seal` says that it is sealed. A real stick may
   still be writing from its own memory for a moment: unmount it before you pull it.
 - Not detected: somebody puts an older set of boundvault's files, that you sealed
