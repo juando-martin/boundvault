@@ -374,6 +374,10 @@ class Publisher:
             hold()
         with self.runtime.shared() as shared:
             clean = self._undo(shared) and clean
+            if shared.left:
+                clean = False
+                problem(f"cannot remove {shared.left.filename}, which may have a secret: "
+                        f"{shared.left.strerror}")
             record = shared.state["drives"].get(self.key)
             if record and not record["hooks"]:
                 del shared.state["drives"][self.key]

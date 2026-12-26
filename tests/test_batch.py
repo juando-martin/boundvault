@@ -16,7 +16,7 @@ from unittest import mock
 from helpers import DRIVE, documented
 from test_encrypted import WORDS, Encrypted
 
-from boundvault import cli, drive, sealing
+from boundvault import child, cli, drive, sealing
 
 LAUNCHER = pathlib.Path(__file__).with_name("launcher.py")
 SECOND = drive.Identity("SER456", "BEEF-0001")
@@ -213,7 +213,10 @@ class Interrupted(Batch):
                 process.send_signal(number)
                 out, _ = process.communicate(timeout=10)
             self.assertEqual((process.returncode, json.loads(out)["result"]), (130, "cancelled"))
-            self.assertFalse(pathlib.Path(f"/proc/{window.read_text().strip()}").exists())
+            end = time.monotonic() + 10     # it was killed, but a busy computer takes its time
+            while child.start_time(window.read_text().strip()) and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertIsNone(child.start_time(window.read_text().strip()))
             self.assertEqual(self.headers()[0], None)
 
 

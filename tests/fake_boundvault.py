@@ -7,7 +7,9 @@ world = json.load(open(f"{top}/world.json"))
 def out(x, status=0): print(json.dumps(x)); sys.exit(status)
 key = " ".join(a for a in args if a not in ("--json",))
 if "--watch" in args:
-    print("{}", flush=True); time.sleep(3600)
+    parent = os.getppid(); print("{}", flush=True)
+    while os.getppid() == parent: time.sleep(.5)        # a window that was killed leaves nothing running
+    sys.exit()
 if args[:2] == ["source", "show"]:
     name = args[args.index("--drive") + 1] if "--drive" in args else ""
     out(world["shown"].get(name) if name else world["source"])

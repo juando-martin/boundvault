@@ -624,8 +624,9 @@ run = ["sh", "-c", "echo arrived >>{self.box.hooks}"]
         self.assertTrue(self.box.files())
 
     def test_start_does_not_count_the_time_of_the_question(self):
-        self.answers(WORDS, before="sleep 4")
-        self.box.command("start", "--wait", "--timeout", "3", str(self.mount))
+        # The question alone takes longer. The rest has 10 s, also on a busy computer.
+        self.answers(WORDS, before="sleep 11")
+        self.box.command("start", "--wait", "--timeout", "10", str(self.mount))
 
     def test_two_drives_one_question(self):
         other = self.top / "drive2"

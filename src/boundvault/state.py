@@ -74,6 +74,7 @@ class Shared:
         self._state = os.path.join(runtime.folder, "state", "shared.json")
         self._keys = os.path.join(runtime.persistent, "keys.json")
         self.state = _load(self._state, _empty())
+        self.left = None            # why a half-written file, perhaps a secret, is still there
         self.unreadable = ""        # why the keys are not known; the rest goes on
         try:
             self.keys = _load(self._keys, {"format": FORMAT, "keys": {}})
@@ -163,9 +164,16 @@ class Runtime:
         """Short changes only: never hold it while a hook or key source runs."""
         fd = self._lock("shared", fcntl.LOCK_EX)
         try:
-            with contextlib.suppress(FileNotFoundError):
+            left = None
+            try:
                 os.unlink(self._new)        # half-written by a process that died
-            yield Shared(self)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:          # no reason to keep the rest published
+                left = exc
+            shared = Shared(self)
+            shared.left = left
+            yield shared
         finally:
             os.close(fd)
 
@@ -228,6 +236,8 @@ class Runtime:
     def write(self, path, data):
         """Replace a file in the runtime folder. Holding the shared lock, all
         go through one temporary name, so a crash leaves at most that one."""
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self._new)        # if it could not be removed before: the true reason
         fd = os.open(self._new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
         try:
             with os.fdopen(fd, "wb") as file:

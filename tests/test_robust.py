@@ -154,6 +154,9 @@ class Service(Published):
         self.box.assert_empty()
 
     def test_the_terminal_is_closed(self):
+        # Under `nohup` the service would ignore it, as it is to. A signal that is handled here,
+        # not ignored, has its default in the programs started from here.
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, lambda *_: None))
         service = self.up()
         service.send_signal(signal.SIGHUP)
         self.box.end(service)

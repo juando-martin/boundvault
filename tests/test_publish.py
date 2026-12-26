@@ -1068,6 +1068,22 @@ class Publishing(Published):
         self.box.command("cleanup")
         self.box.assert_empty()
 
+    def test_half_written_file_that_stays_does_not_keep_secrets(self):
+        """A write failed, and the folder is read-only by now, so its file cannot be removed."""
+        service = self.up()
+        folder = self.box.vault / "state"
+        (folder / "new").write_text("half")
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.box.set_mounts(one=None)
+        self.box.end(service, status=1)
+        self.assertNotIn("sync/rclone.conf", self.box.files())
+        self.assertEqual(self.box.keys(), [])
+        folder.chmod(0o700)
+        self.box.command("cleanup")
+        self.assertFalse((folder / "new").exists())
+        self.box.assert_empty()
+
     def test_leftover_hook_does_not_delay_our_departure(self):
         self.hooks('echo arrived-$1 >>$HOOKLOG', 'echo withdrawing-$1 >>$HOOKLOG; '
                    f'case $1 in SER123*) while [ ! -e {self.top}/go ]; do sleep 0.05; done;; esac')
