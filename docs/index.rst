@@ -23,6 +23,8 @@ New to it? Read :doc:`how-it-works`, then follow :doc:`getting-started`.
      - What happens when you seal, plug in and pull out a drive.
    * - :doc:`getting-started`
      - Install it and seal a first drive on one computer.
+   * - :doc:`window`
+     - See, seal and set up sticks without the terminal.
    * - :doc:`more-computers`
      - Add a computer, and what to do when something is lost.
    * - :doc:`commands`
@@ -40,6 +42,7 @@ New to it? Read :doc:`how-it-works`, then follow :doc:`getting-started`.
 
    how-it-works
    getting-started
+   window
    more-computers
    commands
    configuration

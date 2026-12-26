@@ -1,0 +1,70 @@
+The window
+==========
+
+::
+
+   boundvault gui
+
+It shows whether your sticks are all right and what to do next. On the computer
+that seals, it also seals sticks and sets up new ones. It runs the same commands as
+you do in a terminal, and everything works without it.
+
+It needs GTK 3 and PyGObject for the Python that runs boundvault: ``python3-gi`` and
+``gir1.2-gtk-3.0`` on Debian, Ubuntu and Mint. In an environment of its own (``uv``,
+``pipx``) boundvault does not see the system's PyGObject. Install it there, or make the
+environment with access to the system's packages (``--system-site-packages``).
+``boundvault gui --menu-entry`` adds the window to the applications menu.
+
+What you see
+------------
+
+Each stick has a sign, a sentence and at most one button, the next useful step:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - The window says
+     - What it means
+   * - In use
+     - Everything for this computer is published and every program ran well.
+   * - Must be sealed again
+     - Something changed in the source folder, or in who may open it, since the last seal.
+       **Seal** shows what will be written before it asks for anything.
+   * - What is on the stick is not what is in use
+     - It was sealed while it was in. **Read it again** looks first whether the new
+       contents can be trusted.
+   * - Needs this computer's key
+     - The host key cannot be had. The reason is below.
+   * - In use, but something failed
+     - A bundle, a file or a program. The reason is below, the rest under **Details**.
+   * - Another stick already provides some of it
+     - The first stick keeps its place. **OTHER CONTENTS** means that what you use now
+       is not what this stick has.
+   * - Not trusted
+     - The signature or the identity is not right. Nothing on it was used.
+   * - Not a boundvault stick
+     - On the computer that seals, **Set up this stick** lists it and goes on to its seal.
+   * - Not known
+     - boundvault could not find out. It is never shown as all right then.
+
+Sticks that are not plugged in are listed on the computer that seals. What it says of
+them is what this computer sealed last: a stick that another computer sealed since can
+be different.
+
+Sealing
+-------
+
+Passphrases are asked for in a window of the desktop's askpass program, never in this
+one. Do not pull the stick before the page says ``Sealed and read back``, and unmount it
+first (**Eject**). A seal can be cancelled until it begins to write. After that it is
+finished, also if the window is closed or dies.
+
+If several sticks that are in must be sealed, **Seal these** does them one after the other
+and asks for the passphrase once.
+
+What it does not do
+-------------------
+
+Adding computers, changing secrets and bundles, the trusted signers and files that a
+drive unlocks: see :doc:`more-computers`, :doc:`commands` and :doc:`configuration`.

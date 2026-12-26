@@ -743,6 +743,20 @@ def _show_status(drives, others, wrong):
         _warn_of_target()
 
 
+def _gui(args, _):
+    from .gui import launcher
+    if args.menu_entry:
+        path = launcher.desktop_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(launcher.desktop_file())
+        print(f"written: {path}")
+        return 0
+    if problem := launcher.problem():
+        raise Refused(problem)
+    return launcher.run()
+
+
 def _drive_key(text):
     if not re.fullmatch(r"[0-9a-f]{16}", text):
         raise argparse.ArgumentTypeError("not a drive key")
@@ -935,6 +949,12 @@ def build_parser():
     cleanup.add_argument("--drive", metavar="KEY", type=_drive_key,
                          help="only what an ended service of this drive left (used by systemd)")
     cleanup.set_defaults(run=_cleanup)
+    window = _command(commands, "gui", "open the window", (
+        "Open a window that shows the state of your sticks and seals them. It needs GTK 3 and "
+        "PyGObject; nothing else does."))
+    window.add_argument("--menu-entry", action="store_true",
+                        help="only add it to the applications menu of the desktop")
+    window.set_defaults(run=_gui)
     udevmon = _command(commands, "udevmon", "let udevmon start the services; also installs "
                        f"or removes {target.NAME}", (
                            "Have udevmon run boundvault for every drive that is mounted, and "
@@ -957,7 +977,7 @@ def build_parser():
     return parser
 
 
-_ANYWAY = "cleanup", "keeper", "lock", "status", "stop", "version"
+_ANYWAY = "cleanup", "gui", "keeper", "lock", "status", "stop", "version"
 
 
 def main(argv=None):

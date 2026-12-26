@@ -838,6 +838,19 @@ only through udevmon's own commands, in a file of its own.
 ``--config FILE``
    udevmon's configuration file, if it is not the usual one.
 
+boundvault gui
+--------------
+
+::
+
+   boundvault gui [--menu-entry]
+
+Opens the window: :doc:`window`.
+
+``--menu-entry``
+   Only add it to the applications menu of the desktop
+   (``~/.local/share/applications``).
+
 boundvault version
 ------------------
 

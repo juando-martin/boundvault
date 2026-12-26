@@ -27,4 +27,6 @@ The first version.
   brings its key: `locked add`, `list`, `remove`, `write` and `check`.
 - **Passphrases from a password manager:** the wording of the questions is promised, so that
   an askpass program can answer them.
+- **A window:** `boundvault gui` shows the state of each stick and what to do next, seals sticks and
+  sets up new ones. It needs GTK 3.
 - A manual, and the man pages `boundvault(1)` and `boundvault(5)`.
