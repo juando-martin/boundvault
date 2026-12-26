@@ -134,7 +134,9 @@ def _source(args, settings):
         return {"encrypt": _encrypt, "put": _put, "new-key": _new_key}[args.what](
             args, root, settings)
     else:
-        found = editing.apply(root, key, settings.state, _json_input(), args.dry_run)
+        steps = [{"do": "drive-remove", "name": args.name}] if args.what == "remove" else \
+            _json_input()
+        found = editing.apply(root, key, settings.state, steps, args.dry_run)
     if args.json:
         reporting.show({"result": "ok", "error": "", **found})
         return 0
@@ -156,7 +158,10 @@ def _source(args, settings):
         print(change["text"])
     for one in found["drives"]:
         _show_drive(one)
-    if args.what == "apply":
+    if args.what == "remove" and found["changes"][0]["changed"]:
+        print("nothing on the drive itself changes, and your computers still accept it. If you "
+              "have it,\ndelete its folder 'boundvault', or format it")
+    if args.what in ("apply", "remove"):
         print("dry run: nothing was written" if args.dry_run else
               f"seal again: {', '.join(found['seal_again'])}" if found["seal_again"] else "done")
     return 0
@@ -793,6 +798,11 @@ def build_parser():
                             "Change the drives of the source folder. The steps are a JSON list on "
                             "standard input, and all of them are made or none. No drive is "
                             "written: seal it afterwards."))
+    dropping = _command(does, "remove", "take a drive off the list, which changes nothing on it", (
+        "Take a drive off the list of the source folder, such as one that is lost or not to be "
+        "used any more. Nothing on the drive changes, and your computers still accept it. If you "
+        "have it, delete its folder 'boundvault', or format it."))
+    dropping.add_argument("name", metavar="NAME", help="name of the drive, as 'source show' says")
     encrypts = _command(does, "encrypt", "encrypt the secrets of the source folder with a "
                         "passphrase", (
                             "Write an encrypted file beside each readable secret of the source "
@@ -820,12 +830,12 @@ def build_parser():
         command.add_argument("--source", metavar="DIR",
                              help="source folder (default: [seal] source)")
         command.set_defaults(key=None)
-    for command in (seal, showing, applying):
+    for command in (seal, showing, applying, dropping):
         command.add_argument("--source", metavar="DIR",
                              help="source folder (default: [seal] source)")
         command.add_argument("--key", metavar="FILE",
                              help="SSH signing key (default: [seal] key)")
-    for command in (seal, applying):
+    for command in (seal, applying, dropping):
         command.add_argument("--dry-run", action="store_true",
                              help="check everything, write nothing")
     folder.set_defaults(run=_source)
@@ -940,8 +950,8 @@ def build_parser():
     version = _command(commands, "version", "show the version and the feature names", (
         "Show the version and the names of its features, for programs to test."))
     version.set_defaults(run=_version)
-    for command in (seal, showing, applying, encrypts, putting, making, registering, known, writing, checking,
-                    inspect, launch, stop, status, listing, version):
+    for command in (seal, showing, applying, dropping, encrypts, putting, making, registering, known,
+                    writing, checking, inspect, launch, stop, status, listing, version):
         command.add_argument("--json", action="store_true", help="print JSON for programs")
     cleanup = _command(commands, "cleanup", "withdraw everything now", (
         "Stop the services of all drives and withdraw everything that is published. It works "

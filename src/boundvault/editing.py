@@ -4,8 +4,8 @@ import copy
 import dataclasses
 import os
 
-from . import (CannotSeal, NotListed, NotSealed, OtherSigner, Refused, drive, files, opening, rules,
-               sealing, signing, source, tomlfile)
+from . import (CannotSeal, NotListed, NotSealed, OtherDrive, OtherSigner, Refused, drive, files,
+               opening, rules, sealing, signing, source, tomlfile)
 
 #: The most steps that `source apply` takes at once.
 MAX_STEPS = 100
@@ -224,9 +224,15 @@ def _drive_set(drives, step):
 
 
 def _drive_remove(drives, step):
-    rules.table(step, "drive-remove", ("do", "name"))
-    gone = drives.folder.drives.pop(rules.name(step["name"], "drive name"), None)
-    return ["take it off the list"] if gone else []
+    rules.table(step, "drive-remove", ("do", "name"), ("expect",))
+    folder, name = drives.folder, rules.name(step["name"], "drive name")
+    if name not in folder.drives:
+        return []
+    if step.get("expect") not in (None, str(folder.identity(name))):
+        raise OtherDrive(f"{name} is another drive by now: {folder.identity(name)}, not "
+                         f"{step['expect']}")
+    del folder.drives[name]
+    return ["take it off the list"]
 
 
 _STEPS = {"drive-add": _drive_add, "drive-set": _drive_set, "drive-remove": _drive_remove}

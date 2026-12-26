@@ -164,6 +164,49 @@ class States(unittest.TestCase):
         self.assertEqual([(r.title, r.mark) for r in found.absent], [("b", "warn"), ("c", "unknown"), ("d", "info")])
 
 
+class Removal(unittest.TestCase):
+    NOTHING = {"bundles": [], "actions": []}
+
+    def test_listed_to_carry_nothing(self):
+        """The state says that the stick can be taken off, plugged in or not, whatever else it says."""
+        for changes in ({"seal_needed": True, "reasons": ["bundle cloud removed"]}, {}):
+            entry = listed(after=self.NOTHING, **changes)
+            for found in (row(used(), source(entry)), model.view(status(), source(entry), {}).absent[0]):
+                self.assertIn("listed to carry nothing", found.reason)
+            self.assertIn("bundle cloud removed" if changes else "", found.reason)
+        for after in (None, listed()["after"], {**self.NOTHING, "actions": ["sync"]}, {}):
+            entry = listed(after=after)
+            for found in (row(used(), source(entry)), model.view(status(), source(entry), {}).absent[0]):
+                self.assertNotIn("carry nothing", found.reason)
+
+    def test_what_the_page_says(self):
+        def page(entry, look=None):
+            found = model.view(status(), source(entry), {}).absent[0]
+            lines, notes = model.removal(source(entry), look, found)
+            return "\n".join(f"{name}: {text}" for name, text in lines), "\n".join(text for _, text in notes)
+        lines, notes = page(listed(now={"bundles": [{"name": "cloud", "hosts": ["laptop"], "other_keys": 1}],
+                                        "actions": []}))
+        self.assertIn("Last sealed with: bundle cloud, can be opened by laptop, a computer that is not listed", lines)
+        self.assertIn("Identity: S1:AAAA-0001", lines)
+        for words in ("still listed for the program sync", "step of its own", "still accept it", "delete the folder"):
+            self.assertIn(words, notes)
+        lines, notes = page(listed(after=self.NOTHING))
+        self.assertIn("Listed to carry: nothing", lines)
+        self.assertNotIn("program", notes)
+        lines, notes = page(listed(now=None, after=None, problem="there is no bundle x"))
+        self.assertNotIn("Last sealed", lines)
+        self.assertIn("there is no bundle x", notes)
+
+    def test_one_that_is_in_is_described_by_what_is_on_it(self):
+        look = source(listed(now={"bundles": [], "actions": ["other"]}))
+        lines, _ = model.removal(source(), look, row(used(), look))
+        self.assertIn(("Last sealed with", "program other"), lines)
+
+    def test_steps(self):
+        self.assertEqual(model.remove_steps("daily", "S1:X"),
+                         [{"do": "drive-remove", "name": "daily", "expect": "S1:X"}])
+
+
 class Texts(unittest.TestCase):
     def test_text_from_a_stick_is_harmless(self):
         self.assertEqual(model.clean("a\u202eb\x1b[1m\nc"), "a\ufffdb\ufffd[1m c")

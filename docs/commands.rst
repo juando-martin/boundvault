@@ -17,7 +17,7 @@ alone.
    * - To do this
      - Use
    * - Check or write a drive
-     - ``seal``, ``source show``, ``source apply``
+     - ``seal``, ``source show``, ``source apply``, ``source remove``
    * - Keep the secrets of the source folder encrypted
      - ``source encrypt``, ``source put``, ``source new-key``
    * - Keep a file encrypted here until a drive is in
@@ -285,7 +285,8 @@ refused here. No drive is written: seal it afterwards.
 drive is mounted there.
 ``drive-set`` changes what a listed drive carries; leave out the lists that
 you do not need.
-``drive-remove`` has only a ``name``: the drive is taken off the list, as when it was lost.
+``drive-remove`` has a ``name``: the drive is taken off the list, as when it was lost. With
+``expect`` it is refused with ``other-drive`` if another drive is listed under that name.
 Its number of the last seal is kept, in case it comes back. Nothing on the drive changes, and
 your computers would still accept it.
 What is so already is left alone.
@@ -304,6 +305,33 @@ JSON: ``dry_run``; ``contents_checked``, as in ``seal``; ``changes``, each with 
 ``source show``; ``seal_again``, the names of those that must be sealed. So
 after a seal that failed, the same steps again tell whether the drive must still
 be sealed.
+
+boundvault source remove
+------------------------
+
+::
+
+   boundvault source remove [--source DIR] [--key FILE] [--dry-run] [--json] NAME
+
+Takes a drive off the list of the source folder: the step ``drive-remove`` of ``source apply``
+for one drive. It is no error if there is none of that name.
+
+Nothing on the drive changes: what was sealed on it stays there, and your computers still
+accept it. If you have the drive, delete its folder ``boundvault``, or format it. If another
+program is told of the drive by an action and has a step of its own for giving up a drive, do
+that first.
+
+``NAME``
+   The drive, as ``source show`` names it. It need not be plugged in.
+
+``--source DIR``, ``--key FILE``
+   As for ``seal``.
+
+``--dry-run``
+   Check and show the change, write nothing.
+
+``--json``
+   Print JSON, as ``source apply`` does.
 
 boundvault source encrypt
 -------------------------

@@ -166,6 +166,8 @@ Other files on it (a KeePass database) are not protected by boundvault.
    drive daily2: add action kp-sync, add bundle cloud
    ```
 
+   Without a new stick, `boundvault source remove daily` only takes the lost one off the list.
+
 3. If the old stick turns up: your computers still accept it, with its old contents. Seal it
    again, or delete its `boundvault` folder.
 

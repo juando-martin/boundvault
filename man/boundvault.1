@@ -15,7 +15,7 @@ boundvault /MOUNTPOINT
 MOUNTPOINT is the folder where the drive is mounted, such as \fB/media/me/KEYS\fR. \fBboundvault COMMAND \-\-help\fR shows a short help, and the page "Command help" of the manual has all of these texts. \fBboundvault \-\-version\fR shows the version alone.
 .TP
 Check or write a drive
-\fBseal\fR, \fBsource show\fR, \fBsource apply\fR
+\fBseal\fR, \fBsource show\fR, \fBsource apply\fR, \fBsource remove\fR
 .TP
 Keep the secrets of the source folder encrypted
 \fBsource encrypt\fR, \fBsource put\fR, \fBsource new\-key\fR
@@ -155,7 +155,7 @@ Changes the drives of the source folder. STEPS is a JSON list on standard input.
 .fi
 .RE
 .PP
-\fBdrive\-add\fR lists the drive mounted at \fBmountpoint\fR, an absolute path, under \fBname\fR. With \fBexpect\fR, a \fBSERIAL:UUID\fR, it is refused with \fBother\-drive\fR if another drive is mounted there. \fBdrive\-set\fR changes what a listed drive carries; leave out the lists that you do not need. \fBdrive\-remove\fR has only a \fBname\fR: the drive is taken off the list, as when it was lost. Its number of the last seal is kept, in case it comes back. Nothing on the drive changes, and your computers would still accept it. What is so already is left alone.
+\fBdrive\-add\fR lists the drive mounted at \fBmountpoint\fR, an absolute path, under \fBname\fR. With \fBexpect\fR, a \fBSERIAL:UUID\fR, it is refused with \fBother\-drive\fR if another drive is mounted there. \fBdrive\-set\fR changes what a listed drive carries; leave out the lists that you do not need. \fBdrive\-remove\fR has a \fBname\fR: the drive is taken off the list, as when it was lost. With \fBexpect\fR it is refused with \fBother\-drive\fR if another drive is listed under that name. Its number of the last seal is kept, in case it comes back. Nothing on the drive changes, and your computers would still accept it. What is so already is left alone.
 .TP
 \fB\-\-source DIR\fR, \fB\-\-key FILE\fR
 As for \fBseal\fR.
@@ -167,6 +167,29 @@ Check and show the change, write nothing.
 Print JSON.
 .PP
 JSON: \fBdry_run\fR; \fBcontents_checked\fR, as in \fBseal\fR; \fBchanges\fR, each with \fBdo\fR, \fBname\fR, \fBchanged\fR and \fBtext\fR; \fBdrives\fR, every drive that a step names and that is still listed, changed or not, as in \fBsource show\fR; \fBseal_again\fR, the names of those that must be sealed. So after a seal that failed, the same steps again tell whether the drive must still be sealed.
+.SS boundvault source remove
+.PP
+.RS 4
+.nf
+boundvault source remove [\-\-source DIR] [\-\-key FILE] [\-\-dry\-run] [\-\-json] NAME
+.fi
+.RE
+.PP
+Takes a drive off the list of the source folder: the step \fBdrive\-remove\fR of \fBsource apply\fR for one drive. It is no error if there is none of that name.
+.PP
+Nothing on the drive changes: what was sealed on it stays there, and your computers still accept it. If you have the drive, delete its folder \fBboundvault\fR, or format it. If another program is told of the drive by an action and has a step of its own for giving up a drive, do that first.
+.TP
+\fBNAME\fR
+The drive, as \fBsource show\fR names it. It need not be plugged in.
+.TP
+\fB\-\-source DIR\fR, \fB\-\-key FILE\fR
+As for \fBseal\fR.
+.TP
+\fB\-\-dry\-run\fR
+Check and show the change, write nothing.
+.TP
+\fB\-\-json\fR
+Print JSON, as \fBsource apply\fR does.
 .SS boundvault source encrypt
 .PP
 .RS 4

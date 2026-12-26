@@ -361,3 +361,55 @@ class SetupPage(Page):
             self.window.show_page(SealPage(self.window, [(self.row.mountpoint, self.row.id, name)]))
         self.run(["source", "apply", "--json"], done, data=steps)
         self.step = "writing"               # not to be cut in the middle
+
+
+class RemovePage(Page):
+    """Take a stick off the list, plugged in or not. It goes by its name and identity there, so it
+    does not matter if it is pulled meanwhile."""
+    asking = False
+
+    def __init__(self, window, row):
+        super().__init__(window)
+        self.row = row
+        self.steps = commands.json.dumps(model.remove_steps(row.listed, row.id)).encode()
+        self.lines, self.notes = model.removal(window.source, window.shown.get(row.mountpoint), row)
+
+    def begin(self):
+        """A dry run first: it says whether the list can be changed so."""
+        self.show(label("Looking at the list…", "bv-big"), Gtk.Spinner(active=True, halign=Gtk.Align.START))
+
+        def done(status, answer, errors):
+            if status or model.failed(answer):
+                self.failure(f"{self.row.title} cannot be taken off the list", status, answer, errors,
+                             button("Check again", self.begin))
+                return
+            if not any(change.get("changed") for change in answer.get("changes") or ()):
+                self.failure(f"{self.row.title} is not on the list any more", 1, None, "Nothing was changed.")
+                return
+            notes = []
+            for kind, text in self.notes:
+                line = box(mark(kind), vertical=False, spacing=10)
+                line.pack_start(label(text), True, True, 0)
+                notes.append(line)
+            keep = button("Cancel", self.window.leave)
+            self.show(label(f"Take “{self.row.title}” off the list?", "bv-big"), card(facts(self.lines)), card(*notes),
+                      self.buttons(keep, button("Take it off the list", self._apply)))
+            keep.grab_focus()
+        self.run(["source", "apply", "--dry-run", "--json"], done, data=self.steps, timeout=commands.READING)
+
+    def _apply(self):
+        if self.window.working:
+            self.say("Something else is being changed. Try again in a moment.")
+            return
+
+        def done(status, answer, errors):
+            self.window.refresh()
+            if status or model.failed(answer):
+                self.failure("It was not taken off the list", status, answer, errors, button("Check again", self.begin))
+                return
+            self.show(label(f"{self.row.title} is off the list", "bv-big"),
+                      label("Nothing on the stick was changed, and your computers still accept it. If you have it, delete "
+                            "the folder “boundvault” on it, or format it."),
+                      self.buttons(button("Back to the sticks", self.window.leave, main=True)))
+        self.run(["source", "apply", "--json"], done, data=self.steps)
+        self.step = "writing"               # not to be cut in the middle

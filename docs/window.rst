@@ -16,7 +16,8 @@ From the window you can also:
 * have boundvault start by itself (**Set it up…**), if udevmon is there and does not have it yet;
 * withdraw what a stick left behind (**Clean up**);
 * put a new stick in the place of a lost one: **Set up this stick** can take the lost one off
-  the list.
+  the list;
+* take any stick off the list (below).
 
 It needs GTK 3 and PyGObject for the Python that runs boundvault: ``python3-gi`` and
 ``gir1.2-gtk-3.0`` on Debian, Ubuntu and Mint. In an environment of its own (``uv``,
@@ -65,11 +66,31 @@ Sealing
 -------
 
 Passphrases are asked for in a window of the desktop's askpass program, never in this
-one. Wait for ``Sealed and read back``, then press **Eject** before you pull the stick. A seal can be cancelled until it begins to write. After that it is
-finished, also if the window is closed or dies.
+one. Wait for ``Sealed and read back``, then press **Eject** before you pull the stick. A seal
+can be cancelled until it begins to write. After that it is finished, also if the window is
+closed or dies.
 
 If several sticks that are in must be sealed, **Seal these** does them one after the other
 and asks for the passphrase once.
+
+Taking a stick off the list
+---------------------------
+
+When you give up a stick or have lost it, open **Details** below it and press **Take off the
+list**. It need not be plugged in. A page first shows what it carried, and nothing changes
+before you press the button there. A stick that is listed to carry nothing says that you can
+do this.
+
+It changes only the list in your source folder. **The stick stays as it is, and your computers
+still accept it.**
+
+* If you have the stick, delete the folder ``boundvault`` on it, or format it. The window does
+  neither. Sealing it empty first is not needed: that would ask for your passphrase and do no
+  more than deleting the folder.
+* If it is lost, whoever finds it cannot open it without one of your computers' keys. If such a
+  key may have got out too, change the credentials: :doc:`more-computers`.
+* If a program is told of the stick, it may have its own step for giving one up. Do that first.
+  The page names the programs.
 
 What it does not do
 -------------------

@@ -181,6 +181,60 @@ def case_setup(user):
     assert "source apply --json" in user.log()
 
 
+def open_details(user, name):
+    """Open Details of a row, and return its button for taking it off the list."""
+    def found():
+        for widget in user.all():
+            if isinstance(widget, user.Gtk.Button) and widget.get_accessible().get_name() == f"Take off the list… ({name})":
+                return widget
+        return None
+    user.see(name)
+    row = next(r for r in (*user.window.view.plugged, *user.window.view.absent) if r.listed == name)
+    user.window.open_details.add(row.mountpoint or ("absent", name))
+    user.window.draw()
+    user.wait(lambda: found() and found().get_sensitive(), f"the button of {name}")
+    return found()
+
+
+def case_take_off(user):
+    """One that is not in: a page, a dry run, and only then the change."""
+    user.see("away")
+    closed = [w for w in user.all() if isinstance(w, user.Gtk.Expander)]
+    assert closed and not any(w.get_expanded() for w in closed)
+    for w in user.all():                    # only below Details, not among the main buttons
+        if isinstance(w, user.Gtk.Button) and w.get_label() == "Take off the list…":
+            assert w.get_ancestor(user.Gtk.Expander), w
+    open_details(user, "away").clicked()
+    user.see("Take “away” off the list?", "still listed for the program sync", "your computers still accept it",
+             "delete the folder", "bundle cloud, can be opened by laptop")
+    assert "source apply --json" not in user.log()
+    user.press("Cancel")
+    user.see("Plugged in")
+    assert "source apply --json" not in user.log()
+    open_details(user, "away").clicked()
+    user.press("Take it off the list")
+    assert user.window._closing() is True                   # written to its end
+    user.see("away is off the list", "Nothing on the stick was changed")
+    [steps] = json.loads((user.top / "steps").read_text())
+    assert steps == {"do": "drive-remove", "name": "away", "expect": "away:AAAA-0001"}, steps
+    user.press("Back to the sticks")
+    user.see("Plugged in")
+
+
+def case_take_off_plugged(user):
+    """One that is in; it does not matter if it is pulled meanwhile. A failure stays on the page."""
+    open_details(user, "spare").clicked()
+    user.see("Take “spare” off the list?")
+    now = world()["status"]
+    user.change(status={**now, "drives": now["drives"][:1]})
+    user.window.refresh()
+    user.wait(lambda: not user.window._reading, "read")
+    user.see("Take “spare” off the list?")
+    user.change(apply={"result": "other-drive", "error": "spare is another drive by now"})
+    user.press("Take it off the list")
+    user.see("It was not taken off the list", "spare is another drive by now")
+
+
 def case_setup_cut(user):
     """The list is written to its end, also if the window is to be closed; a stick that is in is not lost."""
     user.press("Set up this stick…")
@@ -313,7 +367,8 @@ BUSY = {"result": "failed", "error": "a file is busy"}
 CASES = {"list": {}, "seal": {}, "seal_two": {}, "cancel": {"wait": 100}, "close_while_writing": {"write": 1},
          "seal_refused": {"seal_fails": True}, "another_stick": {}, "setup": {}, "stop_fails": {"other": {"stop": BUSY}},
          "no_answer": {}, "markup": {}, "left_behind": {}, "gone": {}, "twice": {}, "slow_reading": {},
-         "setup_cut": {"write": 1}, "helper_holds_the_pipe": {}, "nonsense": {}, "eject": {}}
+         "setup_cut": {"write": 1}, "helper_holds_the_pipe": {}, "nonsense": {}, "eject": {},
+         "take_off": {"write": 1}, "take_off_plugged": {}}
 
 
 def screen():
@@ -336,7 +391,7 @@ class Window(unittest.TestCase):
             if name in ("seal_two", "eject"):
                 for look in (made["source"], *made["shown"].values()):
                     look["drives"][0].update(seal_needed=True, reasons=["changed"])
-            if name in ("setup", "setup_cut"):
+            if name in ("setup", "setup_cut", "take_off"):
                 made["source"]["drives"] += [{**made["source"]["drives"][0], "name": n, "serial": n} for n in ("away", "gone")]
             if name == "another_stick":
                 made["preview"]["*"] = {"result": "other-drive", "error": "another drive is there now"}

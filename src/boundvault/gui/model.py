@@ -166,12 +166,23 @@ def _count(files, variables, keys):
     return "It provides " + (", ".join(parts) or "nothing")
 
 
+#: Below the state of a stick that is listed for nothing.
+EMPTY = "It is listed to carry nothing. If you do not need it any more, take it off the list, under Details"
+
+
+def _is_empty(entry):
+    """Whether a stick is listed to carry nothing, as after it was given up. Not if that is not known."""
+    after = entry.get("after") if isinstance(entry, dict) else None
+    return isinstance(after, dict) and after.get("bundles") == [] and after.get("actions") == []
+
+
 def _row(entry, shown, sealing, source_problem):
     """The row of a drive that is plugged in, from its entry in `status`."""
-    listed = None
+    listed, empty = None, False
     if sealing:
         try:
-            listed = (_listed(shown, entry.get("id")) or {}).get("name")
+            source = _listed(shown, entry.get("id")) or {}
+            listed, empty = source.get("name"), _is_empty(source)
         except NotKnown:
             pass
     row = Row(_title(entry, listed), UNKNOWN, "", mountpoint=entry.get("mountpoint"), id=entry.get("id"),
@@ -207,7 +218,7 @@ def _row(entry, shown, sealing, source_problem):
     if row.button in ("seal", "setup", "stop", "start", "reread") and not (row.id and row.mountpoint):
         # Every change says which drive it means, so that it never meets another one.
         row.mark, row.text, row.button = UNKNOWN, "It has no identity that boundvault can use", "look"
-    row.reason = clean(row.reason)
+    row.reason = clean(". ".join(filter(None, [row.reason, EMPTY if empty else ""])))
     row.details = details(entry, listed)
     return row
 
@@ -325,7 +336,50 @@ def _absent(entry):
         row.reason = clean("; ".join(map(str, entry.get("reasons") or ())))
     elif entry.get("seal_needed") is not False:
         row.mark, row.text = UNKNOWN, "Not known whether it must be sealed again. Plug it in"
+    if _is_empty(entry):
+        row.reason = ". ".join(filter(None, [row.reason, EMPTY]))
+    row.details = [("Identity", clean(row.id)), *_carries(entry.get("now"), "Last sealed with"),
+                   *_carries(entry.get("after"), "Listed to carry")]
     return row
+
+
+def _carries(what, title):
+    """Lines for what a stick has, or is to have; none if that is not known."""
+    if not isinstance(what, dict):
+        return []
+    lines = []
+    for bundle in what.get("bundles") or ():
+        hosts = list(map(str, bundle.get("hosts") or ()))
+        if bundle.get("other_keys"):
+            hosts.append("a computer that is not listed any more")
+        lines.append(clean(f"bundle {bundle.get('name')}, can be opened by {', '.join(hosts) or 'nobody'}"))
+    lines += [clean(f"program {name}") for name in what.get("actions") or ()]
+    return [(title, line) for line in lines or ["nothing"]]
+
+
+def removal(source, shown, row):
+    """What the page for taking a stick off the list says: (lines, notes). `shown`: the answer of
+    `source show --drive` for it if it is in, which knows better what is on it."""
+    look = shown if row.mountpoint and shown else source
+    entry = next((e for e in look.get("drives") or () if isinstance(e, dict) and e.get("name") == row.listed), {})
+    now, after = entry.get("now"), entry.get("after")
+    lines = [("Name", clean(row.listed)), ("Identity", clean(row.id)), *_carries(now, "Last sealed with"),
+             *_carries(after, "Listed to carry")]
+    notes = []
+    programs = (after or {}).get("actions") or ()
+    if programs:
+        notes.append((WARN, clean(f"It is still listed for the program{'s' * (len(programs) > 1)} "
+                                  f"{', '.join(map(str, programs))}. If a program has a step of its own for giving up a "
+                                  "stick, do that first.")))
+    if entry.get("problem"):
+        notes.append((UNKNOWN, "Not known what it is listed to carry: " + clean(entry["problem"])))
+    notes += [(INFO, "Only the list in your source folder changes, nothing on the stick. What was sealed on it stays "
+                     "there, and your computers still accept it."),
+              (INFO, "If you have the stick, delete the folder “boundvault” on it, or format it. This window does not do "
+                     "that."),
+              (INFO, "If it is lost, whoever finds it cannot open it without one of your computers' keys. If such a key "
+                     "may have got out too, change the credentials that were on it.")]
+    return lines, notes
 
 
 def to_seal(rows):
@@ -350,6 +404,11 @@ def setup_steps(name, mountpoint, identity, bundles, actions, lost=None):
     steps = [{"do": "drive-add", "name": name, "mountpoint": mountpoint, "expect": identity},
              {"do": "drive-set", "name": name, "add_bundles": sorted(bundles), "add_actions": sorted(actions)}]
     return steps + ([{"do": "drive-remove", "name": lost}] if lost else [])
+
+
+def remove_steps(name, identity):
+    """The step for `source apply` that takes a stick off the list, if it is still that one."""
+    return [{"do": "drive-remove", "name": name, "expect": identity}]
 
 
 def carried(source, name):

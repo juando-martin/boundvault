@@ -295,8 +295,7 @@ class Window(Gtk.ApplicationWindow):
         if view.absent:
             self.list.pack_start(label("Not plugged in", "bv-big"), False, False, 0)
             for row in view.absent:
-                self.list.pack_start(self._line(row.mark, row.title, ". ".join(filter(None, [row.text, row.reason])),
-                                                None), False, False, 0)
+                self.list.pack_start(self._row(row, can), False, False, 0)
 
     def _row(self, row, can):
         kind, text = row.mark, row.text
@@ -313,13 +312,19 @@ class Window(Gtk.ApplicationWindow):
             act.bv_name = ("act", row.mountpoint)
             act.get_accessible().set_name(f"{model.BUTTONS[row.button]} ({row.title})")
             head.pack_end(act, False, False, 0)
-        more = Gtk.Expander(label="Details", expanded=row.mountpoint in self.open_details)
-        more.bv_name = ("details", row.mountpoint)
+        key = row.mountpoint or ("absent", row.listed)
+        more = Gtk.Expander(label="Details", expanded=key in self.open_details)
+        more.bv_name = ("details", key)
         more.connect("notify::expanded", lambda w, _: (self.open_details.add if w.get_expanded() else
-                                                       self.open_details.discard)(row.mountpoint))
+                                                       self.open_details.discard)(key))
         copy = button("Copy as text", lambda: self.copy(row))
-        copy.set_halign(Gtk.Align.START)
-        more.add(box(facts(row.details), copy))
+        quiet = box(copy, vertical=False, spacing=8)
+        if row.listed and row.id:
+            off = button("Take off the list…", lambda: self.remove(row), sensitive=can)
+            off.bv_name = ("off", key)
+            off.get_accessible().set_name(f"Take off the list… ({row.title})")
+            quiet.pack_start(off, False, False, 0)
+        more.add(box(facts(row.details), quiet))
         return card(head, more)
 
     def copy(self, row):
@@ -426,6 +431,10 @@ class Window(Gtk.ApplicationWindow):
     def seal(self, rows):
         from .pages import SealPage
         self.show_page(SealPage(self, [(row.mountpoint, row.id, row.title) for row in rows]))
+
+    def remove(self, row):
+        from .pages import RemovePage
+        self.show_page(RemovePage(self, row))
 
     def show_page(self, page):
         self.message = None

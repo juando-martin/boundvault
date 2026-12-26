@@ -916,6 +916,15 @@ that fails does not stop the others.
 can be named as lost, and never by itself. `source apply --dry-run` shows the change first. If
 the seal then fails, the stick stays listed and says that it must be sealed.
 
+**Taking off the list** is offered for every listed stick, in or not, below Details: it is
+rarely the next step, so it is not the one button. A stick that is listed to carry nothing says
+so and points there. The page comes from `source apply --dry-run` and says what does **not**
+happen: nothing on the stick changes, and it is still accepted. It does not offer to seal the
+stick empty first: deleting its folder does the same without a passphrase and without a state in
+between, and neither reaches an older copy. It names the actions that are still listed, as
+their programs may have a step of their own for this. The step carries the identity (`expect`),
+as the name may be another stick's by then.
+
 **Inside:** `gui/model.py` turns JSON into rows and has no GTK, so the table is tested without a
 screen. `gui/commands.py` runs the commands of the same installation, without a shell and never
 from the current folder, which may be a stick's. One change runs at a time, and everything is

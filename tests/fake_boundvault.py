@@ -13,7 +13,7 @@ if args[:2] == ["source", "show"]:
     out(world["shown"].get(name) if name else world["source"])
 if args[0] == "status": out(world["status"], int("result" in world["status"]))
 if args[:2] == ["source", "apply"]:
-    json.load(sys.stdin); time.sleep(0 if "--dry-run" in args else world.get("write", 0)); out(world["apply"])
+    json.dump(json.load(sys.stdin), open(f"{top}/steps", "w")); time.sleep(0 if "--dry-run" in args else world.get("write", 0)); out(world["apply"])
 if args[0] == "seal" and "--dry-run" in args:
     a = world["preview"]["*"]; out(a, int(a["result"] != "ok"))
 if args[0] == "seal":

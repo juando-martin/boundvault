@@ -107,6 +107,28 @@ class Remove(Commands):
                          self.set("weekly", add_bundles=["nothing"]))
         self.not_applied("drive-remove", {**self.REMOVE, "mountpoint": "/x"})
 
+    def test_drive_remove_only_the_one_that_is_meant(self):
+        self.not_applied("is another drive by now", {**self.REMOVE, "expect": str(OTHER)})
+        self.assertTrue(self.apply({**self.REMOVE, "expect": str(DRIVE)})["changes"][0]["changed"])
+        self.assertFalse(self.apply({**self.REMOVE, "expect": str(DRIVE)})["changes"][0]["changed"])
+
+    def test_source_remove(self):
+        self.seal()
+        before, on_drive = self.tree(), self.header.read_bytes()
+        status, out = self.run_cli("source", "remove", "--dry-run", "daily")
+        self.assertEqual((status, self.tree()), (0, before))
+        self.assertIn("drive daily: take it off the list", out)
+        status, answer = self.json("source", "remove", "--json", "daily")
+        self.assertEqual((status, answer["drives"], [c["changed"] for c in answer["changes"]]), (0, [], [True]))
+        self.assertEqual(self.show()["drives"], [])
+        self.assertEqual(self.header.read_bytes(), on_drive)
+        self.inspect_ok()                       # as the texts say: it is still accepted
+        status, out = self.run_cli("source", "remove", "daily")
+        self.assertEqual(status, 0)
+        self.assertIn("nothing to change", out)
+        self.assertNotIn("still accept", out)
+        self.assertEqual(self.json("source", "remove", "--json", "../x")[0], 1)
+
     def test_refused_before_anything_is_taken_off(self):
         self.drive([], "spare", type(DRIVE)("SER456", "BEEF-0001"))
         path = self.root / "drives/spare.toml"

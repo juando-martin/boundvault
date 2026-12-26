@@ -10,7 +10,7 @@ FEATURES = ("actions", "action-reason", "action-command", "inspect-json", "statu
             "locked-files", "source-new-key", "locked-write", "locked-check", "questions",
             "status-others", "seal-in-use", "source-drive-remove", "expect", "stop",
             "status-details", "seal-several", "seal-progress",
-            "status-watch", "unlock", "lock", "host-key-encrypt")
+            "status-watch", "source-remove", "unlock", "lock", "host-key-encrypt")
 #: The exit status for each `result` word.
 STATUS = {"ok": 0, "incomplete": 1, "action-failed": 1, "failed": 1, "exists": 1,
           "different": 1, "not-registered": 1, "not-written": 1, "key-not-on-drive": 1,

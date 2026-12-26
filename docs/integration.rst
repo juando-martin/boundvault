@@ -229,6 +229,8 @@ Calling the commands
      - The step ``drive-remove`` in ``source apply``.
    * - ``expect``
      - ``--expect`` of ``seal``, ``start`` and ``stop``, and ``expect`` in ``drive-add``.
+   * - ``source-remove``
+     - ``source remove``, and ``expect`` in ``drive-remove``.
    * - ``stop``
      - ``stop``.
    * - ``status-details``
