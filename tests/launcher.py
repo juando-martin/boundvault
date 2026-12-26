@@ -12,6 +12,7 @@ from boundvault import child, cli, desktop, publishing, serving, state, watching
 
 watching.MOUNTINFO = os.environ["BV_MOUNTINFO"]
 watching._disk_sequence = lambda _number: pathlib.Path(os.environ["BV_DISKSEQ"]).read_text()
+state.MEMORY = tuple(os.environ.get("BV_MEMORY", "tmpfs ramfs").split())
 watching.SETTLE = 1
 child.STEP = 0.05
 watching.INTERVAL = float(os.environ.get("BV_INTERVAL", "0.05"))

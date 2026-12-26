@@ -76,6 +76,8 @@ Ctrl-C and SIGTERM end the command with \fBcancelled\fR as long as nothing was w
 .PP
 Sealing changes only the drive. If this computer has it in use, it goes on with what it had before, and \fBseal\fR says so: \fBboundvault MOUNTPOINT\fR then takes the new contents.
 .PP
+The new files are read back before the earlier seal is given up. If one is not as it was written, or the drive is full, the new files are deleted and the earlier seal stays. boundvault asks the kernel to read from the drive for this and not from memory, but cannot force it, and a drive can answer from a memory of its own.
+.PP
 Do not pull the drive before you see \fBsealed and read back\fR. While \fBseal\fR waits for the passphrase the drive cannot be unmounted.
 .PP
 Without \fB\-\-json\fR, the passphrase is asked for in a window if the desktop has an askpass program, and otherwise in the terminal.
@@ -362,7 +364,7 @@ boundvault keeper
 .fi
 .RE
 .PP
-Keeps the unlocked key, asks for its passphrase when a drive needs it, and opens bundles for the other commands. It never gives the key away. \fBunlock\fR and the services of the drives start it as \fBboundvault\-key.service\fR; you need not. It ends when you log out.
+Keeps the unlocked key, asks for its passphrase when a drive needs it, and opens bundles for the other commands. It gives the key to no program but \fBage\fR (the page "Security" of the manual). \fBunlock\fR and the services of the drives start it as \fBboundvault\-key.service\fR; you need not. It ends when you log out.
 .SS boundvault status
 .PP
 .RS 4
@@ -397,7 +399,7 @@ boundvault cleanup [\-\-drive KEY]
 .fi
 .RE
 .PP
-Stops the services of all drives and withdraws everything. The \fBwithdrawing\fR programs run first. The drives stay mounted; to publish one again run \fBboundvault MOUNTPOINT\fR. It works with a broken configuration too. Status 1 means that something could not be withdrawn; it is tried again by the next service or cleanup.
+Stops the services of all drives and withdraws everything. The \fBwithdrawing\fR programs run first, those of several drives at the same time. The drives stay mounted; to publish one again run \fBboundvault MOUNTPOINT\fR. It works with a broken configuration too. Status 1 means that something could not be withdrawn; it is tried again by the next service or cleanup.
 .TP
 \fB\-\-drive KEY\fR
 Only what an ended service of this drive left. systemd uses it.

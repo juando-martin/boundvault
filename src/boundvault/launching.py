@@ -39,6 +39,7 @@ def launch(mountpoint, settings, expected=None):
         drive.read_header(folder)           # only that there is one; the service verifies it
     finally:
         os.close(folder)
+    state.Runtime(settings.state).need_memory()     # said here too, not only in the journal
     identity = drive.identity(mountpoint)
     drive.expect(identity, expected)        # the service refuses any other than this
     key = state.drive_key(identity)

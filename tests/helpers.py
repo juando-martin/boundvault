@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src"))
 
-from boundvault import cli, drive  # noqa: E402
+from boundvault import cli, drive, state  # noqa: E402
 
 # No test may reach the real session: neither its bus, agent, windows and runtime
 # folder, nor the programs that talk to it, which are stand-ins (World.setUp).
@@ -23,6 +23,10 @@ SESSION_PROGRAMS = ("busctl", "loginctl", "notify-send", "secret-tool", "ssh-ask
 NOWHERE = "/nonexistent/boundvault-tests"
 # The real one, only to put the worlds in memory; run.py hands it on to its processes.
 _RUNTIME = os.environ.setdefault("BV_WORLDS", os.environ.get("XDG_RUNTIME_DIR", ""))
+# Where the worlds cannot be in memory, their file system counts as such (launcher.py too).
+os.environ.setdefault("BV_MEMORY", " ".join([*state.MEMORY, *(
+    [] if _RUNTIME and os.access(_RUNTIME, os.W_OK) else [state.file_system(tempfile.gettempdir())])]))
+state.MEMORY = tuple(os.environ["BV_MEMORY"].split())
 for _name in ("SSH_AUTH_SOCK", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "DISPLAY", "WAYLAND_DISPLAY",
               "XAUTHORITY", "NOTIFY_SOCKET"):
     os.environ.pop(_name, None)

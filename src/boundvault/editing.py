@@ -47,7 +47,7 @@ def _changed(record, planned):
     contents if all can be read, else by the files as they are stored."""
     try:
         old, salt = record["bundles"][planned.name], record["salt"]
-        if planned.packed is not None:
+        if planned.packed is not None and "digest" in old:
             return old["digest"] != sealing.digest(salt, planned.packed)
         changed = old["stored"] != sealing.digest(salt, planned.stored.encode())
         return None if planned.edited and not changed else changed

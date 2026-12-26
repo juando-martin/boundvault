@@ -204,8 +204,9 @@ class Publisher:
 
     def publish(self, contents):
         """Apply all items of the opened bundles. One that fails is reported
-        and does not stop the others; its record stays for the undo."""
-        self.problems = {}
+        and does not stop the others; its record stays for the undo. Called again, it tries
+        again what failed, so only the last try decides about `failed`."""
+        self.problems, self.failed = {}, False
         self.blocked = {}           # also what cannot be opened now: it is not wanted
         for name, content in contents.items():
             for item in content.items:

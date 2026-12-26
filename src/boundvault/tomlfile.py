@@ -16,7 +16,7 @@ def loads(data, what):
         return tomllib.loads(data.decode("utf-8"))
     except UnicodeDecodeError:
         raise Refused(f"{what} is not UTF-8 text") from None
-    except (tomllib.TOMLDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:     # also a number that is too long
         where = str(exc).rpartition("(at ")[2].rstrip(")") if "(at " in str(exc) else ""
         raise Refused(f"{what} is not valid TOML" + (f" (at {where})" if where else "")) from None
 

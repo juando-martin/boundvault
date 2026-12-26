@@ -429,7 +429,7 @@ edit here.
    * - ``~/.local/state/boundvault/sequences.json``
      - The number of the last seal of each drive.
    * - ``~/.local/state/boundvault/sealed.json``
-     - What was last sealed, with digests of the contents, so that
+     - What was last sealed, with digests of the files as they are stored, so that
        ``source show`` can tell which drive must be sealed again.
    * - ``~/.config/systemd/user/boundvault.target``
      - Installed by ``boundvault udevmon install``.

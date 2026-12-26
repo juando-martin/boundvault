@@ -186,6 +186,11 @@ begun.
 Sealing changes only the drive. If this computer has it in use, it goes on with what
 it had before, and ``seal`` says so: ``boundvault MOUNTPOINT`` then takes the new contents.
 
+The new files are read back before the earlier seal is given up. If one is not as it was
+written, or the drive is full, the new files are deleted and the earlier seal stays. boundvault
+asks the kernel to read from the drive for this and not from memory, but cannot force it, and a
+drive can answer from a memory of its own.
+
 Do not pull the drive before you see ``sealed and read back``. While ``seal``
 waits for the passphrase the drive cannot be unmounted.
 
@@ -569,7 +574,7 @@ boundvault keeper
    boundvault keeper
 
 Keeps the unlocked key, asks for its passphrase when a drive needs it, and opens bundles for
-the other commands. It never gives the key away. ``unlock`` and the services of the drives
+the other commands. It gives the key to no program but ``age`` (:doc:`security`). ``unlock`` and the services of the drives
 start it as ``boundvault-key.service``; you need not. It ends when you log out.
 
 boundvault status
@@ -640,7 +645,7 @@ boundvault cleanup
    boundvault cleanup [--drive KEY]
 
 Stops the services of all drives and withdraws everything. The
-``withdrawing`` programs run first. The drives stay mounted; to publish one
+``withdrawing`` programs run first, those of several drives at the same time. The drives stay mounted; to publish one
 again run ``boundvault MOUNTPOINT``. It works with a broken configuration too.
 Status 1 means that something could not be withdrawn; it is tried again by the
 next service or cleanup.

@@ -35,7 +35,8 @@ def _sequences(state):
 
 
 def digest(salt, packed):
-    """Tells whether a bundle's contents changed, and nothing else about them."""
+    """Tells whether what was `packed` changed. Whoever has the salt too can try guesses, so
+    never keep one of contents that are encrypted elsewhere."""
     return hmac.new(bytes.fromhex(salt), packed, hashlib.sha256).hexdigest()
 
 
@@ -57,30 +58,45 @@ def _record(state, plan, sequence):
     """Remember this seal; without a sequence, that the last one is unknown."""
     known = records(state)
     known.pop(str(plan.identity), None)
+    if any(b.encrypted for b in plan.bundles):      # earlier versions kept them always
+        _forget_digests(known)
     if sequence:
         salt = os.urandom(16).hex()
         known[str(plan.identity)] = {
             "sequence": sequence, "salt": salt, "actions": list(plan.actions),
-            "bundles": {b.name: {"recipients": list(b.recipients), "digest": digest(salt, b.packed),
-                                 "stored": digest(salt, b.stored.encode())}
+            "bundles": {b.name: {"recipients": list(b.recipients),
+                                 "stored": digest(salt, b.stored.encode()),
+                                 **({} if b.encrypted else {"digest": digest(salt, b.packed)})}
                         for b in plan.bundles}}
     files.replace(_records(state), json.dumps(known, indent=1).encode())
 
 
+def _forget_digests(known):
+    """No digest of contents stays beside an encrypted source folder: with it a weak secret
+    could be guessed without the folder's passphrase."""
+    for record in known.values():
+        with contextlib.suppress(KeyError, TypeError, AttributeError):
+            for one in record["bundles"].values():
+                one.pop("digest", None)
+
+
 def carry_over(state, bundles):
     """After the source folder was encrypted: the files are others, but where the
-    contents are those of a drive's last seal, it need not be sealed for that."""
+    contents are those of a drive's last seal, it need not be sealed for that. This is the last
+    use of the digests of the contents. Without one, `stored` is of encrypted files already."""
     with _sequences(state):
         known = records(state)
         for record in known.values():
             try:
                 for name, old in record["bundles"].items():
-                    if name in bundles:
-                        same = old["digest"] == digest(record["salt"], bundles[name].packed)
+                    if "digest" in old:
+                        same = name in bundles and \
+                            old["digest"] == digest(record["salt"], bundles[name].packed)
                         old["stored"] = digest(record["salt"], bundles[name].stored.encode()) \
                             if same else ""
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue                        # unknown stays unknown
+        _forget_digests(known)
         if known:
             files.replace(_records(state), json.dumps(known, indent=1).encode())
 
@@ -153,6 +169,8 @@ def _write(top, raw, bundles):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(drive.HEADER_NEW, dir_fd=folder)
         _create_all(folder, {**bundles, drive.HEADER_NEW: raw})
+        # From here on nothing of ours is deleted if it fails: an error of the exchange does not
+        # tell for certain which header is there now. The next seal that works tidies up.
         # Swapped, not replaced: FAT would free the old header's space while the
         # device still names it, and a pull before the flush leaves no header.
         if not files.exchange(folder, drive.HEADER_NEW, drive.HEADER):

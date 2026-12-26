@@ -41,15 +41,18 @@ What is not protected
 * **Copies.** Withdrawing removes what boundvault published, not what a
   program has read or copied.
 * **A stolen signing key.** Your computers accept what it signs and run the
-  actions that are registered there. It cannot open your credentials.
+  actions that are registered there. It cannot open your credentials. But where a shell or a
+  service loads boundvault's ``env`` file, it can also run a program of its own: some variables,
+  such as ``BASH_ENV``, name a file to run, and the drive chooses the names and the files.
 * **The computer that seals.** It has every secret: in readable form, or, after
   ``boundvault source encrypt``, for whoever has or guesses the passphrase. A program that
   runs as you can wait until you type it.
 * **Swap and hibernation without encryption.** Secrets in memory can reach
   the disk that way. The unlocked host key is kept out of the swap if the system allows it,
   but not its copies while ``age`` works, and nothing keeps it out of a hibernation image.
-* **A program that runs as you, while the host key is unlocked.** It cannot take the key, but
-  it can have bundles opened, and read what is published.
+* **A program that runs as you, while the host key is unlocked.** It can have bundles opened,
+  and read what is published. It can take the key itself too: ``age`` has it in memory while it
+  opens a bundle. The small process that keeps the key makes this harder, not impossible.
 * **Other files on the drive**, such as a KeePass database.
 * **A future quantum computer**, together with a copy of the drive made
   today.
@@ -57,14 +60,17 @@ What is not protected
 Rules that the program keeps
 ----------------------------
 
-* Nothing on a drive is run. A drive can only name actions that the computer
-  has registered itself.
+* boundvault runs nothing that is on a drive. A drive can only name actions that the computer
+  has registered itself. What a program does with a published file or variable is up to it.
 * Nothing on a drive is used before its signature has been verified. Its files
   are opened without following links, and read once with a size limit.
 * Secrets go through pipes and files in memory: never into arguments, logs,
   messages or files on a disk. The source folder and a host key file, which
   you made yourself, are the exceptions; both can have a passphrase.
-* Published files are private (mode 600) and in memory.
+* Published files are private (mode 600) and in memory. If ``XDG_RUNTIME_DIR`` is on a disk,
+  nothing is published.
+* What is kept to tell whether a drive must be sealed again says nothing about the contents of an
+  encrypted source folder.
 
 Not tried yet
 -------------

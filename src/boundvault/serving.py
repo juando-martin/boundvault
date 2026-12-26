@@ -83,6 +83,7 @@ class Service:
     def __init__(self, mountpoint, settings, expected=None):
         self.settings = settings
         self.runtime = state.Runtime(settings.state)
+        self.runtime.need_memory()
         self.watch = Watch(mountpoint, os.path.join(self.runtime.folder, "state"))
         self.mountpoint = self.watch.mountpoint
         os.chdir("/")                       # never keep the drive from being unmounted

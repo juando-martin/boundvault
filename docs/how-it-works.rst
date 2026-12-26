@@ -104,7 +104,7 @@ A host key with a passphrase
 
 The first drive that needs the key makes a window ask for its passphrase. A small process
 then keeps the key and opens the bundles of every drive, until you log out or run
-``boundvault lock``. It writes the key to no file and gives it to no other program.
+``boundvault lock``. It writes the key to no file, and gives it to ``age`` only.
 
 * The ``arrived`` programs wait for your answer, for two minutes in all
   (``passphrase_wait``). After that, if you close the window, or after three wrong

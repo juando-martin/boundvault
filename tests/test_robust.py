@@ -150,7 +150,7 @@ class Service(Published):
         self.assertEqual(self.box.keys(), [self.public_blob])
         self.assertEqual(self.box.hook_log(), [f"arrived-{DRIVE}"])
         self.box.set_mounts(one=None)
-        service.communicate(timeout=20)
+        self.box.end(service)                   # with status 0: in the end nothing failed
         self.box.assert_empty()
 
     def test_the_terminal_is_closed(self):
@@ -225,3 +225,45 @@ class Writing(World):
         self.assertTrue(asked)
         self.assertEqual(self.contents(), self.before)
         self.inspect_ok()
+
+
+class Disk(Published):
+    def test_nothing_is_published_on_a_disk(self):
+        self.box.env["BV_MEMORY"] = "ramfs"
+        self.box.set_mounts(one=self.mount)
+        self.assertIn("is not in memory", self.box.end(self.box.serve(self.mount), status=1))
+        self.assertEqual((self.box.files(), self.box.hook_log()), ([], []))
+        self.box.command("start", str(self.mount), status=1)
+        self.assertFalse((self.top / "not-the-real-one").exists() and "systemd-run" in
+                         (self.top / "not-the-real-one").read_text())
+
+    def test_file_systems(self):
+        self.assertEqual(state.file_system("/proc"), "proc")
+        self.assertEqual(state.file_system("/nonexistent"), "unknown")
+
+    def test_the_record_of_ssh_keys_is_private(self):
+        self.box.set_mounts(one=self.mount)
+        service = self.up()
+        self.assertEqual((self.box.top / "state/boundvault/keys.json").stat().st_mode & 0o777, 0o600)
+        self.box.set_mounts(one=None)
+        self.box.end(service)
+
+
+class Messages(World):
+    def test_a_secret_key_is_not_quoted(self):
+        secret = next(line for line in (self.top / "host.key").read_text().splitlines()
+                      if line.startswith("AGE-SECRET-KEY-"))
+        path = self.config / "config.toml"
+        for value in (secret, secret.lower(), "x" + secret[15:]):
+            self.write(path, path.read_text().replace(self.recipient, value))
+            status, out = self.run_cli("inspect", self.mount)
+            self.assertEqual(status, 1)
+            self.assertIn("age1...", out)
+            for start in range(15, 60, 5):
+                self.assertNotIn(secret[start:start + 12].lower(), out.lower())
+            self.write(path, path.read_text().replace(value, self.recipient))
+
+    def test_a_number_that_is_too_long(self):
+        self.seal()
+        self.resign(self.header_text().replace("sequence = 1", "sequence = 1" + "0" * 5000))
+        self.refused("inspect", "is not valid TOML")

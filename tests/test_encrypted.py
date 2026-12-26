@@ -290,6 +290,38 @@ source = "token"
         self.answer("source", "encrypt", expected=1, result="failed")
         self.assertFalse((self.root / "source.key").exists())
 
+    def digests(self):
+        """The bundles in sealed.json that have a digest of their contents."""
+        known = json.loads((self.state / "sealed.json").read_text())
+        return [n for r in known.values() for n, b in r["bundles"].items() if "digest" in b]
+
+    def test_no_digest_of_the_contents_is_kept(self):
+        """With it a weak secret could be guessed without the passphrase."""
+        self.seal()
+        old = (self.state / "sealed.json").read_bytes()
+        self.assertEqual(self.digests(), ["cloud"])
+        self.answer("source", "encrypt")
+        self.assertEqual((self.digests(), self.drive_state()), ([], (False, [])))
+        self.answer("source", "encrypt", "--delete-readable")
+        self.assertEqual((self.digests(), self.drive_state()), ([], (False, [])))
+        self.seal()
+        self.assertEqual((self.digests(), self.drive_state()), ([], (False, [])))
+        # What an earlier version kept for another drive goes at the next seal, and only that.
+        path = self.state / "sealed.json"
+        known = {**json.loads(path.read_text()), "OTHER:1": next(iter(json.loads(old).values()))}
+        self.write(path, json.dumps(known))
+        self.assertEqual(self.digests(), ["cloud"])
+        with mock.patch.object(sealing, "_write", side_effect=OSError(5, "gone")):
+            self.answer("seal", self.mount, expected=1, result="failed")
+        self.assertEqual(self.digests(), [])            # also if the seal fails
+        self.write(path, json.dumps(known))
+        self.seal()
+        self.assertEqual(self.digests(), [])
+        left = json.loads(path.read_text())["OTHER:1"]
+        self.assertEqual(left["bundles"]["cloud"]["stored"], known["OTHER:1"]["bundles"]["cloud"]["stored"])
+        self.put("cloud", "rclone.conf", "--replace", data=b"[new]\n")
+        self.assertEqual(self.drive_state(), (True, ["contents of bundle cloud changed"]))
+
     def test_changed_since_the_seal_stays_so(self):
         self.seal()
         self.write(self.cloud / "rclone.conf", "changed")

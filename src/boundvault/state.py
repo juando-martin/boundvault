@@ -14,9 +14,11 @@ import os
 import shutil
 import stat
 
-from . import Refused, child
+from . import Refused, child, files
 from .notices import problem
 
+#: File systems that keep nothing on a disk, except in the swap.
+MEMORY = ("tmpfs", "ramfs")
 #: The format of both files. Those of another format are refused.
 FORMAT = 1
 
@@ -24,6 +26,18 @@ FORMAT = 1
 def drive_key(identity):
     """A drive's name in file names: nothing from the drive is used as such."""
     return hashlib.sha256(str(identity).encode()).hexdigest()[:16]
+
+
+def file_system(path):
+    """The type of the file system that has `path`, "unknown" if that cannot be told."""
+    with contextlib.suppress(OSError):
+        number = os.stat(path).st_dev
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as file:
+            for line in file:
+                mount, _, rest = line.partition(" - ")
+                if mount.split(" ")[2] == f"{os.major(number)}:{os.minor(number)}":
+                    return rest.split(" ")[0]
+    return "unknown"
 
 
 class Damaged(Refused):
@@ -90,11 +104,7 @@ class Shared:
     def save_keys(self):
         """Write the record of SSH keys and flush it, before the agent is touched."""
         self.need_keys()            # never an empty one over one that cannot be read
-        with open(f"{self._keys}.new", "w", encoding="utf-8") as file:
-            json.dump(self.keys, file, indent=1)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(f"{self._keys}.new", self._keys)
+        files.replace(self._keys, json.dumps(self.keys, indent=1).encode())
 
     def drives(self):
         """Every drive that has something to undo."""
@@ -126,6 +136,14 @@ class Runtime:
         except OSError as exc:
             raise Refused(f"cannot use {exc.filename}: {exc.strerror}") from None
         self._new = os.path.join(self.folder, "state", "new")
+
+    def need_memory(self):
+        """Refused if what is published would be written to a disk."""
+        found = file_system(self.folder)
+        if found not in MEMORY:
+            raise Refused(f"{self.folder} is not in memory (file system: {found}), so nothing is "
+                          "published there: XDG_RUNTIME_DIR must be a folder on a tmpfs, as "
+                          "systemd makes it")
 
     def _lock(self, name, flags):
         fd = os.open(os.path.join(self.folder, "locks", name),

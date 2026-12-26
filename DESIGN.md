@@ -619,8 +619,10 @@ program. Programs do not write it themselves but call
 ```
 
 - **Names only:** paths and profiles differ between computers, the drive is
-  the same for all. And a stolen signing key can start only what a computer
-  has registered.
+  the same for all. And boundvault starts only what a computer has registered, also for
+  a stolen signing key. That key can do more where a shell or service loads the `env` file: the
+  drive chooses the variables' names, and `BASH_ENV` or `GIT_SSH_COMMAND` make other programs
+  run what they name.
 - **In the signed header, not in a bundle:** a host key that is not available
   must not hide a trusted drive from the program. The price is that a lost
   drive shows the names.
@@ -816,7 +818,8 @@ dest = "kp-sync/rclone.conf"
   source is ahead of the drive. `source show` says so, and doing both again
   puts it right.
 - To notice changed contents, each seal records a digest of every bundle in
-  `~/.local/state/boundvault/sealed.json`, keyed with a random number of its own.
+  `~/.local/state/boundvault/sealed.json`, keyed with a random number of its own. Not of a
+  bundle with encrypted payloads (15.3): who has the file can try guesses.
 - Making a bundle and giving it to a host is left to the owner: no command
   that sets up a drive decides which computers can read credentials.
 
@@ -1203,7 +1206,8 @@ the secret is added, if its item is there already, and `seal` before it writes.
 false in JSON.
 
 **Must it be sealed again?** Each seal also records a digest of the payload files
-as they are stored. If they and `bundle.toml` are the same, the contents are. A
+as they are stored, and for a bundle with encrypted payloads only that: a digest of its
+contents would let a thief of the disk guess a weak secret without the passphrase. If they and `bundle.toml` are the same, the contents are. A
 change of `bundle.toml` that only touches a comment counts too. A
 secret that was stored again with the same contents counts as changed: that costs
 a seal, and never hides one. For the older record see the migration.

@@ -62,8 +62,14 @@ def sha256(value, what="sha256"):
 
 
 def recipient(value, what="recipient"):
-    """An age recipient of any kind."""
-    return _match(_RECIPIENT, value, what)
+    """An age recipient of any kind. What is not one is never quoted: a secret key may have
+    been pasted there."""
+    if isinstance(value, str) and "AGE-SECRET-KEY-" in value.upper():
+        raise Refused(f"{what} is a secret key. The public key, age1..., belongs there "
+                      "('age-keygen -y FILE' shows it)")
+    if not isinstance(value, str) or not _RECIPIENT.fullmatch(value):
+        raise Refused(f"{what} is not valid: it must be a public key, age1...")
+    return value
 
 
 def classic_recipient(value, what="recipient"):
