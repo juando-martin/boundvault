@@ -129,6 +129,14 @@ class Remove(Commands):
         self.assertNotIn("still accept", out)
         self.assertEqual(self.json("source", "remove", "--json", "../x")[0], 1)
 
+    def test_source_remove_needs_no_signing_key(self):
+        config = self.config / "config.toml"
+        config.write_text("\n".join(line for line in config.read_text().splitlines()
+                                    if not line.startswith("key")))
+        self.assertFalse(self.show()["can_seal"])
+        self.assertEqual(self.json("source", "remove", "--json", "daily")[0], 0)
+        self.assertEqual(self.show()["drives"], [])
+
     def test_refused_before_anything_is_taken_off(self):
         self.drive([], "spare", type(DRIVE)("SER456", "BEEF-0001"))
         path = self.root / "drives/spare.toml"

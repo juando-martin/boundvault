@@ -357,11 +357,15 @@ def _carries(what, title):
     return [(title, line) for line in lines or ["nothing"]]
 
 
-def removal(source, shown, row):
-    """What the page for taking a stick off the list says: (lines, notes). `shown`: the answer of
-    `source show --drive` for it if it is in, which knows better what is on it."""
-    look = shown if row.mountpoint and shown else source
-    entry = next((e for e in look.get("drives") or () if isinstance(e, dict) and e.get("name") == row.listed), {})
+#: What to do with a stick that is off the list.
+GIVEN_UP = ("If you have the stick, delete the folder “boundvault” on it, which leaves its other files, or format it, "
+            "which deletes everything on it.")
+
+
+def removal(source, row):
+    """What the page for taking a stick off the list says: (lines, notes). `source`: the answer of
+    `source show`, with `--drive` if the stick is in, which knows better what is on it."""
+    entry = next((e for e in source.get("drives") or () if isinstance(e, dict) and e.get("name") == row.listed), {})
     now, after = entry.get("now"), entry.get("after")
     lines = [("Name", clean(row.listed)), ("Identity", clean(row.id)), *_carries(now, "Last sealed with"),
              *_carries(after, "Listed to carry")]
@@ -375,10 +379,10 @@ def removal(source, shown, row):
         notes.append((UNKNOWN, "Not known what it is listed to carry: " + clean(entry["problem"])))
     notes += [(INFO, "Only the list in your source folder changes, nothing on the stick. What was sealed on it stays "
                      "there, and your computers still accept it."),
-              (INFO, "If you have the stick, delete the folder “boundvault” on it, or format it. This window does not do "
-                     "that."),
-              (INFO, "If it is lost, whoever finds it cannot open it without one of your computers' keys. If such a key "
-                     "may have got out too, change the credentials that were on it.")]
+              (INFO, GIVEN_UP + " This window does neither."),
+              (INFO, "If it is lost, whoever finds it cannot open what boundvault sealed without one of your computers' "
+                     "keys. If such a key may have got out too, change the credentials that were on it. The other files "
+                     "on the stick are not protected by boundvault.")]
     return lines, notes
 
 

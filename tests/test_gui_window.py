@@ -235,6 +235,20 @@ def case_take_off_plugged(user):
     user.see("It was not taken off the list", "spare is another drive by now")
 
 
+def case_take_off_again(user):
+    """Check again shows the list as it is now, not as it was when the page was opened."""
+    source = world()["source"]
+    fine = json.loads((user.top / "world.json").read_text())["apply"]
+    user.change(apply={"result": "failed", "error": "the folder is being changed"})
+    open_details(user, "spare").clicked()
+    user.see("spare cannot be taken off the list", "the folder is being changed")
+    source["drives"][1]["after"]["actions"] = ["sync", "backup"]
+    user.change(apply=fine, shown={MOUNTS["spare"]: source})
+    user.press("Check again")
+    user.see("Take “spare” off the list?", "still listed for the programs sync, backup")
+    assert any(line == f"source show --json --drive {MOUNTS['spare']}" for line in user.log())
+
+
 def case_setup_cut(user):
     """The list is written to its end, also if the window is to be closed; a stick that is in is not lost."""
     user.press("Set up this stick…")
@@ -368,7 +382,7 @@ CASES = {"list": {}, "seal": {}, "seal_two": {}, "cancel": {"wait": 100}, "close
          "seal_refused": {"seal_fails": True}, "another_stick": {}, "setup": {}, "stop_fails": {"other": {"stop": BUSY}},
          "no_answer": {}, "markup": {}, "left_behind": {}, "gone": {}, "twice": {}, "slow_reading": {},
          "setup_cut": {"write": 1}, "helper_holds_the_pipe": {}, "nonsense": {}, "eject": {},
-         "take_off": {"write": 1}, "take_off_plugged": {}}
+         "take_off": {"write": 1}, "take_off_plugged": {}, "take_off_again": {}}
 
 
 def screen():

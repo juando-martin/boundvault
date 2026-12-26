@@ -180,15 +180,16 @@ class Removal(unittest.TestCase):
                 self.assertNotIn("carry nothing", found.reason)
 
     def test_what_the_page_says(self):
-        def page(entry, look=None):
+        def page(entry):
             found = model.view(status(), source(entry), {}).absent[0]
-            lines, notes = model.removal(source(entry), look, found)
+            lines, notes = model.removal(source(entry), found)
             return "\n".join(f"{name}: {text}" for name, text in lines), "\n".join(text for _, text in notes)
         lines, notes = page(listed(now={"bundles": [{"name": "cloud", "hosts": ["laptop"], "other_keys": 1}],
                                         "actions": []}))
         self.assertIn("Last sealed with: bundle cloud, can be opened by laptop, a computer that is not listed", lines)
         self.assertIn("Identity: S1:AAAA-0001", lines)
-        for words in ("still listed for the program sync", "step of its own", "still accept it", "delete the folder"):
+        for words in ("still listed for the program sync", "step of its own", "still accept it", "cannot open what boundvault sealed",
+                      "other files on the stick are not protected", "leaves its other files", "deletes everything"):
             self.assertIn(words, notes)
         lines, notes = page(listed(after=self.NOTHING))
         self.assertIn("Listed to carry: nothing", lines)
@@ -199,7 +200,7 @@ class Removal(unittest.TestCase):
 
     def test_one_that_is_in_is_described_by_what_is_on_it(self):
         look = source(listed(now={"bundles": [], "actions": ["other"]}))
-        lines, _ = model.removal(source(), look, row(used(), look))
+        lines, _ = model.removal(look, row(used(), look))
         self.assertIn(("Last sealed with", "program other"), lines)
 
     def test_steps(self):

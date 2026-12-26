@@ -84,13 +84,17 @@ do this.
 It changes only the list in your source folder. **The stick stays as it is, and your computers
 still accept it.**
 
-* If you have the stick, delete the folder ``boundvault`` on it, or format it. The window does
-  neither. Sealing it empty first is not needed: that would ask for your passphrase and do no
+* If you have the stick, delete the folder ``boundvault`` on it, which leaves its other files,
+  or format it, which deletes everything on it. The window does neither. Sealing it empty first is not needed: that would ask for your passphrase and do no
   more than deleting the folder.
-* If it is lost, whoever finds it cannot open it without one of your computers' keys. If such a
-  key may have got out too, change the credentials: :doc:`more-computers`.
+* If it is lost, whoever finds it cannot open what boundvault sealed without one of your
+  computers' keys. If such a key may have got out too, change the credentials:
+  :doc:`more-computers`. The other files on the stick are not protected by boundvault.
 * If a program is told of the stick, it may have its own step for giving one up. Do that first.
   The page names the programs.
+
+The window lists the sticks of the source folder only if this computer can seal. Without a
+signing key, ``boundvault source remove NAME`` takes one off.
 
 What it does not do
 -------------------
