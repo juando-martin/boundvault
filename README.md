@@ -37,6 +37,9 @@ and `lsblk`. To start by itself: systemd and [udevmon](https://github.com/juando
 `boundvault MOUNTPOINT` after a mount). For the desktop keyring: `secret-tool` and `busctl`.
 To be told of problems on the desktop: `notify-send`.
 
+Install it with `uv tool install boundvault` or `pipx install boundvault`, then see
+[Getting started](https://github.com/juando-martin/boundvault/blob/main/docs/getting-started.rst#install).
+
 ```
 boundvault seal --dry-run MOUNTPOINT    check the source folder, write nothing
 boundvault seal MOUNTPOINT              encrypt, sign and write the drive

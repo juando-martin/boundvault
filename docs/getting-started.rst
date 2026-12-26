@@ -21,10 +21,9 @@ What you need
 Install
 -------
 
-There is no release yet. Install it from its source tree into an environment
-of its own, for example with ``uv`` or ``pipx``::
+Install it into an environment of its own, for example with ``uv`` or ``pipx``::
 
-   uv tool install /path/to/boundvault
+   uv tool install boundvault
    boundvault version
 
 There are two man pages, ``boundvault(1)`` for the commands and ``boundvault(5)``
@@ -36,7 +35,8 @@ make two links, once::
    ln -s "$pages/man1/boundvault.1" ~/.local/share/man/man1/
    ln -s "$pages/man5/boundvault.5" ~/.local/share/man/man5/
 
-You can also run it from the source tree without installing it::
+From its source tree it is ``uv tool install /path/to/boundvault``. You can also run it
+from there without installing it::
 
    PYTHONPATH=/path/to/boundvault/src python3 -m boundvault version
 

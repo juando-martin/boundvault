@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """boundvault: credentials bound to a removable drive (see DESIGN.md)."""
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"
 
 
 class Refused(Exception):
