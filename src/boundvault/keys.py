@@ -1,21 +1,50 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Where this computer's age identity comes from (4.1)."""
+import functools
 import json
 import socket
 
-from . import Refused, child, rules, signing
+from . import KeyNotAvailable, Refused, agecrypt, child, keeper, rules, signing
 
 
 class NotYet(Refused):
     """Not available now, but maybe in a moment, as at login."""
 
 
-def _file(name, source, path):
+class Locked(KeyNotAvailable):
+    """It is there, but needs its passphrase."""
+
+
+def _file(name, source, config, drive):
+    """A readable key is used as it is. One with a passphrase is kept by the keeper."""
     rules.table(source, f"[source.{name}]", ("type", "path"))
-    return signing.private_file(path(source["path"], f"[source.{name}] path"), "host key")
+    path = config.path(source["path"], f"[source.{name}] path")
+    data = signing.private_file(path, "host key")
+    if not agecrypt.is_encrypted(data):
+        return _opener(data)
+    try:
+        if drive is not None:
+            keeper.need(path, drive, config.passphrase_wait)
+        elif keeper.condition(path) != "unlocked":
+            raise KeyNotAvailable("it is locked")
+    except KeyNotAvailable as exc:
+        raise Locked(f"{exc}: run 'boundvault unlock'") from None
+    return functools.partial(keeper.open_bundle, path)
 
 
-def _secret_service(name, source, _path):
+def has_passphrase(path):
+    """Whether this file of a host key is encrypted. False too if it cannot be read."""
+    try:
+        return agecrypt.is_encrypted(signing.private_file(path, "host key"))
+    except Refused:
+        return False
+
+
+def _opener(identity):
+    return functools.partial(agecrypt.decrypt, identity=identity)
+
+
+def _secret_service(name, source, _config, _drive):
     """The desktop keyring. Never makes it ask for its password: only looks
     further when the search says the item is there and unlocked."""
     rules.table(source, f"[source.{name}]", ("type", "attributes"))
@@ -41,7 +70,7 @@ def _secret_service(name, source, _path):
     status, out, _ = child.run(["secret-tool", "lookup", *pairs])
     if status or not out:
         raise Refused("the desktop keyring did not give it")
-    return out
+    return _opener(out)
 
 
 _TYPES = {"file": _file, "secretservice": _secret_service}
@@ -49,20 +78,22 @@ _TYPES = {"file": _file, "secretservice": _secret_service}
 
 def condition(config):
     """How this computer's key is, in one word: `none` if no source is set, `open` if it can
-    be had, else `missing`."""
+    be had, `unlocked` or `locked` if it has a passphrase, else `missing`."""
     if not config.identity:
         return "none"
     try:
-        host_key(config)
-        return "open"
+        return "unlocked" if host_key(config).func is keeper.open_bundle else "open"
+    except Locked:
+        return "locked"
     except Refused:
         return "missing"
 
 
-def host_key(config, wait=None):
-    """The identity from the first source that has it. `wait` sleeps a little
-    and is false when a source that is not ready is not to be waited for."""
-    problems = []
+def host_key(config, wait=None, drive=None):
+    """What opens a bundle with the key from the first source that has it. `wait` sleeps a
+    little and is false when a source that is not ready is not to be waited for. A passphrase
+    is asked for only on behalf of `drive`, as text. The key itself stays with the keeper."""
+    problems, error = [], KeyNotAvailable
     for name in config.identity:
         source = config.sources[name]
         kind = source.get("type") if isinstance(source, dict) else None
@@ -71,13 +102,15 @@ def host_key(config, wait=None):
             continue
         while True:
             try:
-                return _TYPES[kind](name, source, config.path)
+                return _TYPES[kind](name, source, config, drive)
             except NotYet as exc:
                 if wait and wait():
                     continue
                 problems.append(f"{name}: {exc}")
             except Refused as exc:
+                error = Locked if isinstance(exc, Locked) else error
                 problems.append(f"{name}: {exc}")
             break
-    raise Refused("this computer's key is not available"
-                  + (f" ({'; '.join(problems)})" if problems else ": [host] identity is not set"))
+    raise error(
+        "this computer's key is not available"
+        + (f" ({'; '.join(problems)})" if problems else ": [host] identity is not set"))

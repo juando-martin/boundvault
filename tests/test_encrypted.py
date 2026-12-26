@@ -379,7 +379,7 @@ class Sealing(Encrypted):
     def test_questions_are_as_promised(self):
         """Password managers recognise them by the expressions of integration.rst."""
         page = (pathlib.Path(__file__).parents[1] / "docs/integration.rst").read_text()
-        folder, signing_key = re.findall(r"^   (boundvault: passphrase .*)$", page, re.M)
+        folder, signing_key, _ = re.findall(r"^   (boundvault: passphrase .*)$", page, re.M)
         self.lock_signing_key("another")
         self.windows(WORDS, "another")
         self.answer("seal", self.mount)

@@ -481,7 +481,8 @@ class Actions(Session):
     def test_status_and_version(self):
         self.assertEqual(self.json("status"), {"drives": [], "others": [], "configuration": "",
                                                "ssh_keys_problem": "", "target": False,
-                                               "key": "open", "automatic": None})
+                                               "key": "open", "askpass": None,
+                                               "automatic": None})
         self.script("systemctl", "echo LoadState=loaded")
         self.assertTrue(self.json("status")["target"])
         self.manager(f"SSH_AUTH_SOCK={self.box.env['SSH_AUTH_SOCK']}")

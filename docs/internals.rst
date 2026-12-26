@@ -67,6 +67,15 @@ The service
 .. automodule:: boundvault.launching
    :members:
 
+.. automodule:: boundvault.units
+   :members:
+
+.. automodule:: boundvault.keeper
+   :members:
+
+.. automodule:: boundvault.hostkey
+   :members:
+
 .. automodule:: boundvault.serving
    :members:
 

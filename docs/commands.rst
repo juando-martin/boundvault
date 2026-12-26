@@ -27,6 +27,8 @@ alone.
      - ``inspect``
    * - Publish it, see it, withdraw it
      - ``start``, ``serve``, ``status``, ``stop``, ``cleanup``
+   * - Open or close a host key that has a passphrase
+     - ``host-key encrypt``, ``unlock``, ``lock``, ``keeper``
    * - Say what programs run
      - ``action add``, ``action list``, ``action remove``
    * - Start by itself
@@ -102,7 +104,7 @@ Exit statuses
      - The drive is trusted, but no bundle is for this computer.
    * - 6
      - ``key-not-available``
-     - The drive is trusted, but the host key cannot be had now.
+     - The host key cannot be had now. If it has a passphrase, run ``boundvault unlock``.
    * - 7
      - ``not-listed``
      - The source folder does not have this drive.
@@ -499,6 +501,77 @@ happens; Ctrl-C withdraws everything.
 ``--drive KEY``
    Refuse any other drive. systemd uses it; KEY is an internal name.
 
+boundvault host-key encrypt
+---------------------------
+
+::
+
+   boundvault host-key encrypt [--delete-readable] [--json]
+
+Gives this computer's key a new passphrase, which is asked for twice. If it has one, the old
+one is asked for first. It works for a key in a file (``type = "file"``) and tries the
+encrypted key before it replaces the readable one. Drives need no new seal.
+
+The first time, the readable key stays beside it as ``host.key.readable``. Try ``boundvault
+unlock``, then delete that copy with the second call. :ref:`host-key-passphrase-setup` has all
+steps.
+
+``--delete-readable``
+   Ask for the passphrase, compare both keys, and delete the readable one.
+
+``--json``
+   Print JSON, and never ask on the terminal.
+
+JSON: ``file``; without ``--delete-readable`` also ``changed`` (it had a passphrase before)
+and ``readable`` (the readable copy that is still there, else empty); with it ``deleted``, a
+list of paths.
+
+boundvault unlock
+-----------------
+
+::
+
+   boundvault unlock [--json]
+
+Asks for the passphrase of this computer's key, in a window or on the terminal, three times
+at most, and keeps the key open until you log out or run ``lock``. Drives that wait for the
+key are opened then. If a drive has a window open for the same passphrase, that one is
+closed. If the key is open already, or has no passphrase, it changes nothing.
+
+You need this command only to unlock earlier, after you closed the window, or without a
+desktop: the first drive that needs the key asks by itself.
+
+``--json``
+   Print JSON, and never ask on the terminal.
+
+JSON: ``key``, ``unlocked`` or ``open`` (it has no passphrase), and ``changed``.
+
+boundvault lock
+---------------
+
+::
+
+   boundvault lock [--json]
+
+Forgets the key and returns once it has gone. What is published stays until its drive goes.
+The next drive that comes asks again.
+
+``--json``
+   Print JSON.
+
+JSON: ``changed``, whether the key, or a question for it, was open.
+
+boundvault keeper
+-----------------
+
+::
+
+   boundvault keeper
+
+Keeps the unlocked key, asks for its passphrase when a drive needs it, and opens bundles for
+the other commands. It never gives the key away. ``unlock`` and the services of the drives
+start it as ``boundvault-key.service``; you need not. It ends when you log out.
+
 boundvault status
 -----------------
 
@@ -534,7 +607,9 @@ JSON: ``target`` as in ``start``; ``configuration``, what is wrong with
 ``config.toml``, empty if nothing is; ``ssh_keys_problem``, why it is not known which SSH
 keys boundvault added, empty if it is; ``others`` and ``drives``. ``key`` tells of this
 computer's own key: ``none`` if ``config.toml`` names none, ``open`` if it can be had now,
-``missing`` if not, null if the configuration cannot be used. ``automatic``: whether udevmon
+``locked`` or ``unlocked`` if it has a passphrase, ``missing`` if there is none, null if the
+configuration cannot be used. ``askpass`` is the program that asks for that passphrase when a
+drive comes, null if none was found. ``automatic``: whether udevmon
 has boundvault's action, null if it does not say.
 
 ``others`` are the drives that are in and not in use, null if they cannot be listed. Each

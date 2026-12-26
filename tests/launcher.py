@@ -62,5 +62,5 @@ if left:
     counted(state.Shared, "save_keys")
     counted(publishing.Publisher, "_remove_file")
     counted(publishing.Publisher, "_write_file")
-    counted(child, "_start")
+    counted(child, "start")
 sys.exit(cli.main())

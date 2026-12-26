@@ -48,9 +48,10 @@ _FOR_PROGRAMS = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_A
                  "SSH_AUTH_SOCK")
 
 
-def for_programs():
-    """The variables of the present desktop, for hooks and actions."""
-    now = manager_environment()
+def for_programs(now=None):
+    """The variables of the present desktop, for hooks and actions: from `now`, or as the user
+    manager has them."""
+    now = manager_environment() if now is None else now
     return {name: now[name] for name in _FOR_PROGRAMS if name in now}
 
 

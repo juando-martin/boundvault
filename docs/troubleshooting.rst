@@ -84,6 +84,14 @@ A program does not find the credentials
    path. A variable is only in ``$XDG_RUNTIME_DIR/boundvault/env``, until you
    load that file.
 
+No window asks for the passphrase of the host key
+   ``boundvault status`` says why. If no program was found, set ``askpass`` in
+   ``config.toml``. ``boundvault unlock`` works without a window, on a terminal.
+
+``no passphrase was given`` although you did not cancel
+   The program that asks may have failed. boundvault does not repeat what it wrote. Run it
+   by hand with any word, such as ``ssh-askpass test``, to see that.
+
 A drive still has its old contents after a seal
    Sealing changes only the drive. ``boundvault status`` says ``SEALED AGAIN``: run
    ``boundvault MOUNTPOINT``, or plug the drive in again.

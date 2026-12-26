@@ -42,27 +42,20 @@ def ask(root, purpose, terminal=True):
     return signing.ask(f"boundvault: passphrase of the source folder {root}, {purpose}:", terminal)
 
 
-def _ask_new(root, terminal):
-    first = signing.ask(f"boundvault: new passphrase for the source folder {root}. Keep a copy "
+def ask_new(what, terminal=True):
+    """A new passphrase for `what`, asked for twice."""
+    first = signing.ask(f"boundvault: new passphrase for {what}. Keep a copy "
                         "that needs neither this computer nor a drive:", terminal)
     if signing.ask("boundvault: the same new passphrase again:", terminal) != first:
         raise NoPassphrase("the two passphrases are not the same")
     return first
 
 
-#: The largest source.key. It goes into a pipe at once, while age waits for the passphrase.
-_MAX_KEY = 4096
-
-
 def unlock(root, passphrase):
     """The private half of the source key, as an age identity."""
     path = _path(root, source.KEY)
-    status, identity, err = child.run_answering(["age", "--decrypt"], _read(path, _MAX_KEY),
-                                                passphrase)
-    if status:
-        if b"incorrect passphrase" in err:
-            raise NoPassphrase("the passphrase of the source folder is wrong")
-        raise Refused(f"{path} cannot be opened: it is damaged")
+    identity = agecrypt.decrypt_with_passphrase(
+        _read(path, agecrypt.MAX_WITH_PASSPHRASE), passphrase, (path, "the source folder"))
     if agecrypt.public_half(identity) != recipient(root):
         raise Refused(f"{_path(root, PUBLIC)} does not belong to {path}")
     return identity
@@ -73,13 +66,7 @@ def _make(root, passphrase):
     status, identity, _ = child.run(["age-keygen"])
     if status:
         raise Refused("age-keygen could not make a key")
-    status, data, _ = child.run_answering(["age", "--encrypt", "--passphrase"], identity,
-                                          passphrase)
-    if status or not data:
-        raise Refused("age could not encrypt the source folder's key")
-    status, again, _ = child.run_answering(["age", "--decrypt"], data, passphrase)
-    if status or again != identity:
-        raise Refused("the source folder's new key does not open again: nothing was changed")
+    data = agecrypt.encrypt_with_passphrase(identity, passphrase)
     _store(root, PUBLIC, agecrypt.public_half(identity).encode() + b"\n")
     _store(root, source.KEY, data)
     return identity
@@ -130,7 +117,7 @@ def encrypt(root, state, terminal=True, delete=False):
             raise Refused(f"not encrypted yet: {', '.join(missing)}. Run 'boundvault source "
                           "encrypt' first")
         if created:
-            key = _make(root, _ask_new(root, terminal))
+            key = _make(root, ask_new(f"the source folder {root}", terminal))
         else:
             key = unlock(root, ask(root, "to delete the readable copies" if delete else
                                    "to encrypt what is readable", terminal))

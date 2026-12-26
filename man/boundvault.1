@@ -29,6 +29,9 @@ See what a drive has
 Publish it, see it, withdraw it
 \fBstart\fR, \fBserve\fR, \fBstatus\fR, \fBstop\fR, \fBcleanup\fR
 .TP
+Open or close a host key that has a passphrase
+\fBhost\-key encrypt\fR, \fBunlock\fR, \fBlock\fR, \fBkeeper\fR
+.TP
 Say what programs run
 \fBaction add\fR, \fBaction list\fR, \fBaction remove\fR
 .TP
@@ -302,6 +305,64 @@ Show problems as desktop notifications too, not only on standard error.
 .TP
 \fB\-\-drive KEY\fR
 Refuse any other drive. systemd uses it; KEY is an internal name.
+.SS boundvault host\-key encrypt
+.PP
+.RS 4
+.nf
+boundvault host\-key encrypt [\-\-delete\-readable] [\-\-json]
+.fi
+.RE
+.PP
+Gives this computer\(aqs key a new passphrase, which is asked for twice. If it has one, the old one is asked for first. It works for a key in a file (\fBtype = "file"\fR) and tries the encrypted key before it replaces the readable one. Drives need no new seal.
+.PP
+The first time, the readable key stays beside it as \fBhost.key.readable\fR. Try \fBboundvault unlock\fR, then delete that copy with the second call. "Giving the host key a passphrase" in \fBboundvault\fR(5) has all steps.
+.TP
+\fB\-\-delete\-readable\fR
+Ask for the passphrase, compare both keys, and delete the readable one.
+.TP
+\fB\-\-json\fR
+Print JSON, and never ask on the terminal.
+.PP
+JSON: \fBfile\fR; without \fB\-\-delete\-readable\fR also \fBchanged\fR (it had a passphrase before) and \fBreadable\fR (the readable copy that is still there, else empty); with it \fBdeleted\fR, a list of paths.
+.SS boundvault unlock
+.PP
+.RS 4
+.nf
+boundvault unlock [\-\-json]
+.fi
+.RE
+.PP
+Asks for the passphrase of this computer\(aqs key, in a window or on the terminal, three times at most, and keeps the key open until you log out or run \fBlock\fR. Drives that wait for the key are opened then. If a drive has a window open for the same passphrase, that one is closed. If the key is open already, or has no passphrase, it changes nothing.
+.PP
+You need this command only to unlock earlier, after you closed the window, or without a desktop: the first drive that needs the key asks by itself.
+.TP
+\fB\-\-json\fR
+Print JSON, and never ask on the terminal.
+.PP
+JSON: \fBkey\fR, \fBunlocked\fR or \fBopen\fR (it has no passphrase), and \fBchanged\fR.
+.SS boundvault lock
+.PP
+.RS 4
+.nf
+boundvault lock [\-\-json]
+.fi
+.RE
+.PP
+Forgets the key and returns once it has gone. What is published stays until its drive goes. The next drive that comes asks again.
+.TP
+\fB\-\-json\fR
+Print JSON.
+.PP
+JSON: \fBchanged\fR, whether the key, or a question for it, was open.
+.SS boundvault keeper
+.PP
+.RS 4
+.nf
+boundvault keeper
+.fi
+.RE
+.PP
+Keeps the unlocked key, asks for its passphrase when a drive needs it, and opens bundles for the other commands. It never gives the key away. \fBunlock\fR and the services of the drives start it as \fBboundvault\-key.service\fR; you need not. It ends when you log out.
 .SS boundvault status
 .PP
 .RS 4
@@ -323,7 +384,7 @@ Instead, print a line of JSON now and whenever something may have changed, until
 \fB\-\-json\fR
 Print JSON.
 .PP
-JSON: \fBtarget\fR as in \fBstart\fR; \fBconfiguration\fR, what is wrong with \fBconfig.toml\fR, empty if nothing is; \fBssh_keys_problem\fR, why it is not known which SSH keys boundvault added, empty if it is; \fBothers\fR and \fBdrives\fR. \fBkey\fR tells of this computer\(aqs own key: \fBnone\fR if \fBconfig.toml\fR names none, \fBopen\fR if it can be had now, \fBmissing\fR if not, null if the configuration cannot be used. \fBautomatic\fR: whether udevmon has boundvault\(aqs action, null if it does not say.
+JSON: \fBtarget\fR as in \fBstart\fR; \fBconfiguration\fR, what is wrong with \fBconfig.toml\fR, empty if nothing is; \fBssh_keys_problem\fR, why it is not known which SSH keys boundvault added, empty if it is; \fBothers\fR and \fBdrives\fR. \fBkey\fR tells of this computer\(aqs own key: \fBnone\fR if \fBconfig.toml\fR names none, \fBopen\fR if it can be had now, \fBlocked\fR or \fBunlocked\fR if it has a passphrase, \fBmissing\fR if there is none, null if the configuration cannot be used. \fBaskpass\fR is the program that asks for that passphrase when a drive comes, null if none was found. \fBautomatic\fR: whether udevmon has boundvault\(aqs action, null if it does not say.
 .PP
 \fBothers\fR are the drives that are in and not in use, null if they cannot be listed. Each has \fBid\fR (null if it has none), \fBmountpoint\fR, \fBproblem\fR and \fBadvice\fR (texts for people), \fBname\fR and \fBlabel\fR as below, \fBsigner_key\fR and \fBstate\fR: \fBnot\-sealed\fR, \fBnot\-trusted\fR, \fBfailed\fR (such as a seal that was interrupted, or a drive that does not answer within 5 seconds) or \fBnot\-started\fR (it is trusted, but no service runs for it). \fBsigner_key\fR is the fingerprint of the key that a \fBnot\-trusted\fR drive names, else null. Nobody has verified it.
 .PP
@@ -572,7 +633,7 @@ The signature, the header or the drive\(aqs identity is not right.
 The drive is trusted, but no bundle is for this computer.
 .TP
 6 (\fBresult\fR: \fBkey\-not\-available\fR)
-The drive is trusted, but the host key cannot be had now.
+The host key cannot be had now. If it has a passphrase, run \fBboundvault unlock\fR.
 .TP
 7 (\fBresult\fR: \fBnot\-listed\fR)
 The source folder does not have this drive.

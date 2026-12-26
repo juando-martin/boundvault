@@ -4,32 +4,13 @@ import json
 import os
 import secrets
 import shutil
-import sys
 import time
 
-from . import NotSealed, Refused, child, drive, opening, serving, signing, state, target, watching
+from . import (NotSealed, Refused, child, drive, keeper, opening, serving, signing, state, target,
+               units, watching)
 
 #: The name of our file, tag and action in udevmon.
 DROP_IN = "boundvault"
-#: Where the service must look too, whatever the user manager has.
-_PASSED = {"XDG_CONFIG_HOME": "~/.config", "XDG_STATE_HOME": "~/.local/state"}
-
-
-def own_command():
-    """This very installation, whatever PATH or the current folder hold."""
-    return [sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                               "__main__.py")]
-
-
-def _dollars(argv):
-    """systemd expands variables in a service's command, but not `$$`."""
-    return [part.replace("$", "$$") for part in argv]
-
-
-def _exec_line(argv):
-    return " ".join('"' + part.replace("\\", "\\\\").replace('"', '\\"') + '"'
-                    for part in _dollars(argv))
-
 
 def service_command(mountpoint, key, settings, unit):
     """systemd-run's arguments. Every arrival has a unit name of its own: one
@@ -37,16 +18,12 @@ def service_command(mountpoint, key, settings, unit):
     hooks = [h.timeout for h in settings.hooks if h.when == "withdrawing"] + \
         [a.timeout for a in settings.actions.values() if a.withdrawing]
     properties = ["Type=exec", "KillMode=mixed", "Restart=on-abnormal", "RestartSec=1",
-                  f"TimeoutStopSec={2 * sum(hooks) + 60}", "LimitCORE=0", "NotifyAccess=exec", f"Wants={target.NAME}", f"Before={target.NAME}",
-                  "ExecStopPost=" + _exec_line([*own_command(), "cleanup", "--drive", key])]
-    return ["systemd-run", "--user", "--quiet", "--collect", "--no-block",
-            f"--unit={unit}",
-            "--description=boundvault drive",
-            *(f"--property={p}" for p in properties),
-            *(f"--setenv={name}={os.environ.get(name) or os.path.expanduser(default)}"
-              for name, default in _PASSED.items()),
-            "--", *_dollars([*own_command(), "serve", "--notify", "--drive", key,
-                          mountpoint])]
+                  f"TimeoutStopSec={2 * sum(hooks) + 60}", "LimitCORE=0", "NotifyAccess=exec",
+                  f"Wants={target.NAME}", f"Before={target.NAME}",
+                  "ExecStopPost=" + units.exec_line(
+                      [*units.own_command(), "cleanup", "--drive", key])]
+    return units.run(unit, "boundvault drive", properties,
+                     ["serve", "--notify", "--drive", key, mountpoint], "--no-block")
 
 
 def launch(mountpoint, settings, expected=None):
@@ -94,13 +71,19 @@ def launch_and_wait(mountpoint, settings, seconds, expected=None):
     opened = opening.load(mountpoint, signers, drive.identity(mountpoint), ())  # or say why not
     wanted, mount = serving.fingerprint(opened.raw, settings), watching.mount(mountpoint)
     runtime, idle = state.Runtime(settings.state), 0
+    with runtime.shared() as shared:
+        before = shared.state["drives"].get(state.drive_key(drive.identity(mountpoint)))
+    if not (before and before["report"].get("problem")):
+        before = None                       # else its service is to try the host key again
     (key, unit), end = launch(mountpoint, settings, expected), time.monotonic() + seconds
     while True:
         with runtime.shared() as shared:
             record = shared.state["drives"].get(key)
         if record and record["mount"] == mount and record["report"].get("done") and \
                 record["report"]["from"] == wanted and serving.alive(record) \
-                and not record["leaving"] and serving.up_to_date(record["report"], settings):
+                and not record["leaving"] and serving.up_to_date(record["report"], settings) \
+                and not (before and before["started"] == record["started"]
+                         and record["report"].get("again", 0) <= before["again"]):
             return record
         if watching.mount(mountpoint) != mount:
             raise Refused("the drive has gone")
@@ -110,7 +93,9 @@ def launch_and_wait(mountpoint, settings, seconds, expected=None):
         idle = idle + 1 if lock is not None else 0
         if idle and idle % 20 == 0 and _ended(unit):
             raise Refused("the drive's service has ended: see journalctl --user -u 'boundvault-*'")
-        if time.monotonic() > end:
+        if asking := any(keeper.condition(path) == "asking" for path in settings.key_files()):
+            end = max(end, time.monotonic() + 5)    # the user's time does not count
+        if time.monotonic() > end and not asking:
             raise Refused(f"not ready after {seconds} seconds")
         time.sleep(0.1)
 
@@ -164,7 +149,7 @@ def udevmon_action(install, *, config=None, dry_run=False):
         raise Refused("udevmon gave no usable list of its actions and tags") from None
     if install:
         program = shutil.which("boundvault")
-        command = [os.path.abspath(program)] if program else own_command()
+        command = [os.path.abspath(program)] if program else units.own_command()
         steps += [["tags", "add", "--file", DROP_IN, "--match", "fs_uuid=*",
                    "--description", "any filesystem", DROP_IN],
                   ["actions", "add", "--file", DROP_IN, "--tag", DROP_IN, "--name", DROP_IN,

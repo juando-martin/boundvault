@@ -64,6 +64,15 @@ def read_regular(path, limit, *, what=None, dir_fd=None, follow=True, private=No
     raise Refused(f"{what} is too large")
 
 
+def version(path):
+    """Changes whenever the file is written or replaced; None if there is none."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
+
+
 def sync_filesystem(fd):
     """Write out the whole file system that `fd` is on. On FAT, fsync leaves
     what a rename or a removal changed half written for up to 30 seconds."""
@@ -100,6 +109,7 @@ def replace(path, data, temporary=None, again=False):
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC,
                  0o600)
     with os.fdopen(fd, "wb") as file:
+        os.fchmod(fd, 0o600)                # it may have been there, open to others
         file.write(data)
         file.flush()
         os.fsync(fd)

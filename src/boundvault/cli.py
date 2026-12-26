@@ -11,10 +11,11 @@ import shlex
 import shutil
 import sys
 
-from . import (CannotSeal, Incomplete, KeyNotAvailable, NotDone, NotSealed, Refused, __version__,
-               actions, batch, child, config, drive, editing, encrypting, files, idle, keys, launching, locked, notices,
-               observing, opening, reporting, rules, sealing, serving, signing, source, state, target,
-               watching)
+from . import (CannotSeal, Incomplete, KeyNotAvailable, NoPassphrase, NotDone, NotSealed, Refused,
+               __version__, actions, batch, child, config, drive, editing, encrypting, files,
+               hostkey, idle, keeper, keys, launching, locked, notices, observing, opening,
+               reporting, rules, sealing, serving, signing, source, state, target, watching)
+from .desktop import manager_environment
 
 
 def _counted(number, word):
@@ -184,6 +185,29 @@ def _encrypt(args, root, settings):
     return 0
 
 
+def _host_key(args, settings):
+    if args.delete_readable:
+        found = hostkey.delete_readable(settings, not args.json)
+    else:
+        found = hostkey.encrypt(settings, not args.json)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", **found})
+        return 0
+    if args.delete_readable:
+        for path in found["deleted"]:
+            print(f"deleted {path}")
+        print("backups, snapshots and free space of the disk can still have it: each copy opens "
+              "your drives\nwithout a passphrase" if found["deleted"] else "nothing to do")
+        return 0
+    print(f"{found['file']} has " + (
+        "a new passphrase. A copy of the file from before still opens with the old one"
+        if found["changed"] else "a passphrase now"))
+    if found["readable"]:
+        print("the readable key is still there. Try 'boundvault unlock' first, then delete it "
+              "with\n'boundvault host-key encrypt --delete-readable'")
+    return 0
+
+
 def _content(path, limit):
     """What FILE has, or standard input. One byte more than `limit` is too much."""
     if path in (None, "-"):
@@ -333,6 +357,50 @@ def _serve(args, settings):
         return 0                            # any drive may be offered (6.2)
     notices.desktop = args.notify
     return 0 if serving.Service(args.mountpoint, settings, args.drive).run() else 1
+
+
+def _keeper(_args, settings):
+    return 0 if keeper.Keeper(settings.state).run() else 1
+
+
+def _unlock(args, settings):
+    """Asks by itself, so that it works on a terminal too; the keeper only keeps."""
+    before = condition = keys.condition(settings)
+    if condition in ("none", "missing"):
+        keys.host_key(settings)                 # says why
+    if condition == "locked":
+        if not watching.Sessions().open():
+            raise KeyNotAvailable("nobody is logged in, so the key stays locked")
+        path = next(p for p in settings.key_files() if keys.has_passphrase(p))
+        for attempt in range(keeper.ATTEMPTS):
+            passphrase = signing.ask(f"boundvault: passphrase of the host key {path}, to unlock "
+                                     "it:", not args.json)
+            try:
+                keeper.unlock(path, passphrase)
+                break
+            except NoPassphrase as exc:
+                if attempt + 1 == keeper.ATTEMPTS:
+                    raise
+                print(f"boundvault: {exc}", file=sys.stderr)
+        condition = "unlocked"
+    if args.json:
+        reporting.show({"result": "ok", "error": "", "key": condition,
+                        "changed": condition != before})
+    else:
+        print({"open": "this computer's key has no passphrase, so it is always open",
+               "unlocked": "this computer's key is unlocked until you log out or run "
+                           "'boundvault lock'"}[condition])
+    return 0
+
+
+def _lock(args, settings):
+    changed = keeper.lock(settings.state)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", "changed": changed})
+    else:
+        print("this computer's key is locked. What is published stays until its drive goes"
+              if changed else "this computer's key was not unlocked")
+    return 0
 
 
 def _launch(args, settings):
@@ -601,15 +669,23 @@ def _status(args, settings):
         found["label"] = labels.get(found["id"]) or None
     for found in (*drives, *(others or ())):
         found["name"] = names.get(found["id"])
+    key = keys.condition(loaded) if loaded else None
+    asks = keeper.program(loaded, manager_environment()) if loaded else ""
     if args.json:
         reporting.show({"drives": drives, "others": others, "configuration": wrong,
                         "ssh_keys_problem": unknown, "target": target.known(),
-                        "key": keys.condition(loaded) if loaded else None,
+                        "key": key, "askpass": asks or None,
                         "automatic": launching.automatic()})
         return 0
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         _show_status(drives, others, wrong)
+        if key in ("locked", "unlocked"):
+            print(f"this computer's key is {key}" + (": 'boundvault unlock' asks for its "
+                                                     "passphrase" if key == "locked" else ""))
+            if not asks:
+                print("  note: no program was found that asks for it when a drive comes: set "
+                      "[host] askpass in config.toml")
     print(reporting.plain(out.getvalue()), end="")
     return 0
 
@@ -754,6 +830,32 @@ def build_parser():
     serve.add_argument("--drive", metavar="KEY", type=_drive_key,
                        help="refuse any other drive (used by systemd)")
     serve.set_defaults(run=_serve)
+    unlock = _command(commands, "unlock", "ask for the host key's passphrase now", (
+        "Ask for the passphrase of this computer's key, and keep the key open until the logout "
+        "or 'boundvault lock'. Drives that wait for it are opened. Without this command the "
+        "first drive that needs the key asks."))
+    unlock.add_argument("--json", action="store_true", help="print JSON; ask only in a window")
+    unlock.set_defaults(run=_unlock)
+    lock = _command(commands, "lock", "forget the unlocked host key", (
+        "Forget this computer's key until its passphrase is given again. What is published "
+        "stays until its drive goes."))
+    lock.add_argument("--json", action="store_true", help="print JSON")
+    lock.set_defaults(run=_lock)
+    own = _command(commands, "host-key", "give this computer's key a passphrase",
+                   "Give the file of this computer's key a passphrase, or another one.")
+    does = own.add_subparsers(dest="what", required=True, metavar="WHAT")
+    protects = _command(does, "encrypt", "give the host key a passphrase, or change it", (
+        "Encrypt the file of the host key with a new passphrase. If it has one, that is asked "
+        "for first. The readable key stays beside it until you delete it in a second call. "
+        "Drives need no new seal."))
+    protects.add_argument("--delete-readable", action="store_true",
+                          help="compare, then delete the readable copy of the key")
+    protects.add_argument("--json", action="store_true", help="print JSON; ask only in a window")
+    protects.set_defaults(run=_host_key)
+    keep = _command(commands, "keeper", "keep the unlocked host key (stays running)", (
+        "Ask for the passphrase of this computer's key when a drive needs it, and open bundles "
+        "until the logout. This is the service that drives and 'unlock' start."))
+    keep.set_defaults(run=_keeper)
     launch = _command(commands, "start", "start a drive's service and return; "
                       "'boundvault /MOUNTPOINT' does the same", (
                           "Start the service of a drive and return. A drive that boundvault did "
@@ -855,6 +957,9 @@ def build_parser():
     return parser
 
 
+_ANYWAY = "cleanup", "keeper", "lock", "status", "stop", "version"
+
+
 def main(argv=None):
     """Run one command and return its exit status: 0 done, 2 wrong usage, 130 interrupted,
     others as in `reporting.STATUS`."""
@@ -874,8 +979,9 @@ def main(argv=None):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))    # no secrets in core dumps
     try:
         # What undoes and shows must work whatever is wrong with the configuration.
-        load = config.folders if args.command in ("cleanup", "status", "stop", "version") else config.load
-        return args.run(args, load())
+        settings = config.folders() if args.command in _ANYWAY else config.load()
+        signing.chosen_askpass = settings.askpass
+        return args.run(args, settings)
     except Refused as exc:
         sys.stdout.flush()
         if as_json:

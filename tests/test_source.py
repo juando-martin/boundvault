@@ -124,6 +124,31 @@ class Remove(Commands):
         self.apply(*steps)
         self.assertEqual([d["name"] for d in self.show()["drives"]], ["weekly"])
 
+    def test_two_names_exchanged_and_interrupted(self):
+        """The same steps again put it right."""
+        other = type(DRIVE)("SER456", "BEEF-0001")
+        place = self.top / "drive2"
+        place.mkdir()
+        self.set_drives((self.mount, DRIVE), (place, other))
+        self.drive(["cloud"], "spare", other)
+        steps = [self.REMOVE, {**self.REMOVE, "name": "spare"},
+                 {"do": "drive-add", "name": "daily", "mountpoint": str(place)}, self.add("spare"),
+                 *(self.set(name, add_bundles=["cloud"]) for name in ("daily", "spare"))]
+        real, written = editing._write, []
+
+        def cut(*args):
+            if written:
+                raise KeyboardInterrupt
+            written.append(args)
+            real(*args)
+        with mock.patch.object(editing, "_write", cut), \
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(
+                    json.dumps(steps).encode()))):
+            self.assertEqual(cli.main(["source", "apply"]), 130)
+        self.apply(*steps)
+        self.assertEqual({d["name"]: d["serial"] for d in self.show()["drives"]},
+                         {"daily": other.serial, "spare": DRIVE.serial})
+
     def test_a_link_is_left_to_the_user(self):
         path = self.root / "drives/daily.toml"
         path.rename(self.top / "mine.toml")
@@ -423,7 +448,7 @@ class SealJson(Commands):
         with mock.patch.object(signing, "_has_terminal", lambda: False):
             self.refused("seal", "missing: /no/such-askpass")   # not only with --json
         del os.environ["SSH_ASKPASS"]
-        with mock.patch.object(signing, "_ASKPASS", ("/no/default",)):
+        with mock.patch.object(signing, "ASKPASS", ("/no/default",)):
             self.assertIn("missing: /no/default", self.no_passphrase())
 
     def test_window_says_whose_passphrase_and_what_for(self):
@@ -441,19 +466,16 @@ class SealJson(Commands):
 
     def test_window_without_programs_in_memory(self):
         self.with_passphrase("echo correct")
-        with mock.patch.object(signing.os, "fchmod", side_effect=PermissionError(1, "no")), \
-                mock.patch.object(signing.child, "memory_file", self.memory_file):
-            self.assertEqual(self.locked_seal(), (0, "ok"))
+        real, refused = os.fchmod, []
 
-    @contextlib.contextmanager
-    def memory_file(self, data):
-        """child.memory_file, without the fchmod that the test above breaks."""
-        fd = signing.child._memory_fd()
-        os.write(fd, data)
-        try:
-            yield f"/proc/self/fd/{fd}", fd
-        finally:
-            os.close(fd)
+        def fchmod(fd, mode):
+            if mode == 0o700:
+                refused.append(fd)
+                raise PermissionError(1, "no")
+            real(fd, mode)
+        with mock.patch.object(signing.os, "fchmod", fchmod):
+            self.assertEqual(self.locked_seal(), (0, "ok"))
+        self.assertTrue(refused)
 
     def test_passphrase_cancelled_wrong_and_right(self):
         for answer, expected in (("exit 1", (9, "no-passphrase")),

@@ -97,8 +97,10 @@ def _has_passphrase(key):
     return bool(status) and b"incorrect passphrase" in err
 
 
-#: Where ssh-keygen may look for the askpass program if SSH_ASKPASS is not set.
-_ASKPASS = ("/usr/bin/ssh-askpass", "/usr/libexec/openssh/ssh-askpass", "/usr/lib/ssh/ssh-askpass")
+#: The program of `[host] askpass`, for when SSH_ASKPASS is not set.
+chosen_askpass = ""
+#: Where ssh-keygen may look for the askpass program if there is neither.
+ASKPASS = ("/usr/bin/ssh-askpass", "/usr/libexec/openssh/ssh-askpass", "/usr/lib/ssh/ssh-askpass")
 
 
 def _askpass():
@@ -108,12 +110,13 @@ def _askpass():
     if required == "never" or required != "force" and not (
             os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return "", ""
-    chosen = os.environ.get("SSH_ASKPASS")
-    for name in (chosen,) if chosen else _ASKPASS:
+    chosen = os.environ.get("SSH_ASKPASS") or chosen_askpass
+    for name in (chosen,) if chosen else ASKPASS:
         if shutil.which(name):
             return name, ""
-    return "", (f"{chosen} (SSH_ASKPASS)" if chosen else
-                f"{_ASKPASS[0]}, as SSH_ASKPASS is not set")
+    where = "SSH_ASKPASS" if os.environ.get("SSH_ASKPASS") else "[host] askpass"
+    return "", (f"{chosen} ({where})" if chosen else
+                f"{ASKPASS[0]}, as SSH_ASKPASS is not set")
 
 
 @contextlib.contextmanager
@@ -166,17 +169,30 @@ def _has_terminal():
         return False
 
 
+def no_answer(asks, status, wrote):
+    """Why the program `asks` gave no passphrase, as far as it can be told: many end with 1
+    for a cancel and for a failure. `wrote`: whether it wrote to standard error. Its words are
+    not repeated, since nobody can promise that they have no secret."""
+    see = f"run {shlex.quote(asks)} test to see what it says"
+    if status not in (0, 1):
+        how = f"was ended by signal {-status}" if status < 0 else f"failed with status {status}"
+        return f"no passphrase was given: {asks} {how}; {see}"
+    return "no passphrase was given" + (
+        f". If you did not cancel, {asks} may have failed; {see}" if status and wrote else "")
+
+
 def ask(words, terminal=True):
     """A passphrase from the owner: in a window if there is a program for it, else
     on the terminal, which `terminal` allows."""
     program, missing = _askpass()
+    why = "no passphrase was given"
     if program:
         try:
-            status, out, _ = child.run([program, words], timeout=ASKING,
+            status, out, err = child.run([program, words], timeout=ASKING,
                                        env={"LC_ALL": os.environ.get("LC_ALL", "")})
         except Refused as exc:
             raise NoPassphrase(f"no passphrase: {exc}") from None
-        answer = b"" if status else out.rstrip(b"\r\n")
+        answer, why = b"" if status else out.rstrip(b"\r\n"), no_answer(program, status, err)
     elif terminal and _has_terminal():
         try:
             answer = os.fsencode(getpass.getpass(f"{words} "))
@@ -187,8 +203,12 @@ def ask(words, terminal=True):
             f"the program that asks for it is missing: {missing}" if missing else
             "there is no graphical session to ask for it in"))
     if not answer:
-        raise NoPassphrase("no passphrase was given")
-    # What a terminal would take as a command, or would cut off.
+        raise NoPassphrase(why)
+    return check_passphrase(answer)
+
+
+def check_passphrase(answer):
+    """The same, or NoPassphrase for what a terminal would take as a command, or cut off."""
     if len(answer) > 1000 or any(c < 32 or c == 127 for c in answer):
         raise NoPassphrase("a passphrase cannot have control characters or more than 1000 bytes")
     return answer

@@ -69,7 +69,7 @@ class Observer:
             mounts = file.read()
         return {"mounts": mounts,
                 "state": {**self._files(os.path.join(state.Runtime(settings.state).folder, "state"),
-                                        ("shared.json",)),
+                                        ("shared.json", "key.json")),
                           **self._files(settings.state, ("keys.json", "sealed.json"))},
                 "source": self._source and self._files(self._source),
                 "configuration": self._files(settings.folder)}

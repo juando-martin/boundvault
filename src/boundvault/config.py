@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """~/.config/boundvault: config.toml and the registered actions."""
+import contextlib
 import dataclasses
 import os
 
@@ -19,6 +20,8 @@ class Config:
     seal_key: str = ""          #: the SSH signing key's file, empty for none
     hooks: tuple = ()           #: every Hook, in the file's order
     wait: int = 30              #: seconds to wait for the desktop at login
+    askpass: str = ""           #: the program that asks for passphrases, empty for the usual
+    passphrase_wait: int = 120  #: seconds to wait for the host key's passphrase
     #: Registered actions by name, also those whose file is wrong.
     actions: dict = dataclasses.field(default_factory=dict)
     #: Registered locked files by name, also those whose registration is wrong.
@@ -38,6 +41,16 @@ class Config:
     def signers(self):
         """The file of trusted signers."""
         return os.path.join(self.folder, "allowed_signers")
+
+    def key_files(self):
+        """The paths of the key sources that are files, in the order to try. A wrong one is
+        left out: whoever tries that source says what is wrong."""
+        found = []
+        for table in (self.sources[name] for name in self.identity):
+            if isinstance(table, dict) and table.get("type") == "file":
+                with contextlib.suppress(Refused):
+                    found.append(_path(table.get("path"), "[source] path"))
+        return found
 
     @staticmethod
     def path(value, what):
@@ -97,11 +110,18 @@ def load():
         return config
     data = tomlfile.loads(signing.private_file(path, "configuration", others_may_read=True), path)
     rules.table(data, path, (), ("host", "source", "seal", "hook"))
-    host = rules.table(data.get("host", {}), "[host]", (), ("recipients", "identity", "wait"))
+    host = rules.table(data.get("host", {}), "[host]", (), (
+        "recipients", "identity", "wait", "askpass", "passphrase_wait"))
     config.recipients = tuple(rules.recipient(r, "[host] recipient") for r in
                               rules.array(host.get("recipients", []), "[host] recipients", 0,
                                           rules.MAX_RECIPIENTS))
     config.wait = rules.integer(host.get("wait", 30), 0, 600, "[host] wait")
+    config.passphrase_wait = rules.integer(host.get("passphrase_wait", 120), 10, 600,
+                                           "[host] passphrase_wait")
+    if "askpass" in host:
+        name = host["askpass"]
+        config.askpass = name if isinstance(name, str) and name and "/" not in name else \
+            _path(name, "[host] askpass")
     sources = data.get("source", {})
     if not isinstance(sources, dict):
         raise Refused("[source] must hold tables such as [source.file]")

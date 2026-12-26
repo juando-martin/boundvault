@@ -457,6 +457,14 @@ class Hostile(World):
             self.assertIn("memfd:", os.readlink(path))
             self.assertEqual(pathlib.Path(path).read_bytes(), b"text")
 
+    def test_temporary_file_that_others_may_read(self):
+        path = self.top / "secret"
+        temporary = self.top / "secret.new"
+        temporary.touch()
+        temporary.chmod(0o644)
+        files.replace(path, b"text")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
     def test_program_that_takes_its_input_slowly(self):
         data = os.urandom(3000000)
         self.assertEqual(child.run(["sh", "-c", "sleep 0.6; cat; echo no >&2; exit 3"], data=data),

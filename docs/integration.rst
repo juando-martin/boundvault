@@ -128,23 +128,28 @@ Answering the questions for a passphrase
 
 boundvault asks through the program in ``SSH_ASKPASS``, or OpenSSH's usual one, with the
 question as its only argument. Such a program may answer from a password manager. It can
-rely on these two questions. Each is a regular expression for the whole question, without
+rely on these three questions. Each is a regular expression for the whole question, without
 line breaks:
 
 .. code-block:: text
 
    boundvault: passphrase of the source folder (/.+), (to [^,]+):
    boundvault: passphrase of the signing key (/.+), (to [^,]+):
+   boundvault: passphrase of the host key (/.+), (to [^,]+):
 
 The first group is the absolute path of the folder or key, the second says what for, such
-as ``to seal drive daily``. More purposes may come.
+as ``to seal drive daily``. A comma in a drive's serial number becomes ``_`` there. More purposes may come.
 
 * For a **new** passphrase the question begins with ``boundvault: new passphrase`` or
   ``boundvault: the same new passphrase``. Never answer it with a stored one.
 * Any other question, such as for the PIN of a hardware key, begins with
   ``boundvault, to``. Leave it to the user.
-* A command asks each question at most once, and ends if the answer is wrong. So the same
-  question again comes from a new command.
+* For the source folder and the signing key a command asks at most once, and ends if the
+  answer is wrong. So the same question again comes from a new command.
+* For the **host key** the same process asks up to three times, with the same words. The
+  same question again **from the same process** means that the last answer was wrong: do not
+  give a stored one again. After that, or if you do not answer, the next question comes from a
+  new process.
 * An empty answer, or an exit status other than 0, means that the user does not answer.
 * In a terminal without a desktop there is no such program: boundvault or ``ssh-keygen``
   asks there.
@@ -230,6 +235,13 @@ Calling the commands
      - ``seal --json --progress``, and ``cancelled``.
    * - ``status-watch``
      - ``status --watch``.
+   * - ``unlock``
+     - A host key can have a passphrase: ``unlock``, the question for it, and ``key`` in
+       ``status --json``.
+   * - ``lock``
+     - ``lock``.
+   * - ``host-key-encrypt``
+     - ``host-key encrypt``.
    * - ``questions``
      - The wording of the questions for a passphrase, below.
 

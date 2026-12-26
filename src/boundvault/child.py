@@ -20,8 +20,8 @@ _LIBC = ctypes.CDLL(None, use_errno=True)
 _MFD_CLOEXEC = 1
 
 
-def _memory_fd():
-    """Through the C library: `os` lacks memfd_create in a Python that was built
+def memory_fd():
+    """The descriptor of a new, empty file in memory. Through the C library: `os` lacks memfd_create in a Python that was built
     for an older one (as some standalone builds are). Never a file on a disk."""
     if not hasattr(_LIBC, "memfd_create"):
         raise Refused("cannot keep secrets in memory: this system has no memfd_create")
@@ -34,7 +34,7 @@ def _memory_fd():
 @contextlib.contextmanager
 def memory_file(data):
     """An anonymous in-memory file, as (path for a child, fd to pass to it)."""
-    fd = _memory_fd()
+    fd = memory_fd()
     try:
         os.fchmod(fd, 0o600)                # ssh-keygen refuses open private keys
         view = memoryview(data)
@@ -73,8 +73,8 @@ def extend_stop(seconds):
         connection.send(f"EXTEND_TIMEOUT_USEC={seconds * 1000000}".encode())
 
 
-def _stop(process, signals=(signal.SIGKILL,)):
-    """Stop a program and everything in its process group."""
+def stop(process, signals=(signal.SIGKILL,)):
+    """Stop a program that `start` started, and everything in its process group."""
     for number in signals:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, number)
@@ -113,7 +113,7 @@ def terminate(pid, started):
         os.close(fd)
 
 
-def _start(argv, ending=signal.SIGKILL, terminal=None, **options):
+def start(argv, ending=signal.SIGKILL, terminal=None, **options):
     """Start a program that gets the signal `ending` when we die, so that it
     cannot finish its work (add a key, say) after a cleanup undid it. `terminal`
     becomes the one that it finds as /dev/tty."""
@@ -138,7 +138,7 @@ def run(argv, *, data=b"", fds=(), timeout=30, env=None):
 
     The program gets its own session, so it cannot ask on the terminal and is
     stopped with everything it started when the time is up or `check` raises."""
-    process = _start(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    process = start(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                      pass_fds=fds, env={**os.environ, "LC_ALL": "C", **(env or {})})
     try:
         out, err = _converse(process, data, time.monotonic() + timeout)
@@ -147,7 +147,7 @@ def run(argv, *, data=b"", fds=(), timeout=30, env=None):
         raise Refused(f"{argv[0]} did not finish in {timeout} seconds") from None
     finally:
         if process.returncode is None:
-            _stop(process)
+            stop(process)
         for pipe in (process.stdin, process.stdout, process.stderr):
             pipe.close()                    # also if a helper that left the group has them
 
@@ -201,13 +201,13 @@ def _converse(process, data, end):
 def run_answering(argv, data, answer, timeout=120):
     """Run a program that reads a passphrase only from a terminal, on one of its
     own that nobody else sees, and give `answer` whenever it asks. For small
-    input and output. Returns (exit status, stdout, stderr)."""
+    input and output. Returns (exit status, stdout, stderr), like `run`."""
     ours, its = os.openpty()
     try:
         modes = termios.tcgetattr(its)
         modes[3] &= ~termios.ECHO               # what we type does not come back
         termios.tcsetattr(its, termios.TCSANOW, modes)
-        process = _start(argv, terminal=its, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        process = start(argv, terminal=its, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, env={**os.environ, "LC_ALL": "C"})
         end, seen = time.monotonic() + timeout, b""
         try:
@@ -215,6 +215,8 @@ def run_answering(argv, data, answer, timeout=120):
                 process.stdin.write(data)
             process.stdin = None
             while process.poll() is None:
+                if check:
+                    check()
                 if time.monotonic() > end:
                     raise Refused(f"{argv[0]} did not finish in {timeout} seconds")
                 if select.select([ours], [], [], 0.05)[0]:
@@ -228,7 +230,7 @@ def run_answering(argv, data, answer, timeout=120):
             raise Refused(f"{argv[0]} did not finish") from None
         finally:
             if process.returncode is None:
-                _stop(process)
+                stop(process)
             for pipe in (process.stdout, process.stderr):
                 pipe.close()
     finally:
@@ -274,7 +276,7 @@ def bounded(function, default, seconds=5):
 def run_hook(argv, timeout, grace=10, env=None):
     """Run a host's hook; its output goes to ours. When the drive leaves
     meanwhile it gets `grace` more seconds, then `check`'s exception goes on."""
-    process = _start(argv, signal.SIGTERM, stdin=subprocess.DEVNULL,
+    process = start(argv, signal.SIGTERM, stdin=subprocess.DEVNULL,
                      env={**os.environ, **(env or {})})
     end, gone = time.monotonic() + timeout, None
     try:
@@ -295,4 +297,4 @@ def run_hook(argv, timeout, grace=10, env=None):
                 raise gone or Refused(f"{argv[0]} did not finish in {timeout} seconds")
     finally:
         if process.returncode is None:
-            _stop(process, (signal.SIGTERM, signal.SIGKILL))
+            stop(process, (signal.SIGTERM, signal.SIGKILL))

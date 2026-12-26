@@ -5,7 +5,7 @@ import dataclasses
 import hashlib
 import os
 
-from . import Refused, agecrypt, bundle, drive, header, rules
+from . import KeyNotAvailable, Refused, bundle, drive, header, rules
 
 
 @dataclasses.dataclass
@@ -57,15 +57,20 @@ def load(mountpoint, signers, identity, recipients=None):
 
 
 def decrypt(opened, host_key):
-    """Open the bundles for this computer. `host_key` is called at most once,
-    and only if there is something to open."""
+    """Open the bundles for this computer. `host_key` is called at most once, and only if there
+    is something to open. It returns what opens one. If the key goes meanwhile, no bundle is
+    opened."""
     pending = [f for f in opened.bundles if f.addressed and not f.problem]
     if not pending:
         return
-    identity = host_key()
+    decrypt_one = host_key()
     for found in pending:
         try:
-            found.content = bundle.unpack(agecrypt.decrypt(found.data, identity))
+            found.content = bundle.unpack(decrypt_one(found.data))
+        except KeyNotAvailable:
+            for one in pending:
+                one.content, one.problem = None, ""
+            raise
         except Refused as exc:
             found.problem = str(exc)
         found.data = b""

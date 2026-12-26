@@ -6,8 +6,8 @@ import os
 import signal
 import time
 
-from . import (NotSealed, OtherDrive, Refused, actions, child, config, drive, header, keys, locked, notices,
-               opening, signing, state, watching)
+from . import (NotSealed, OtherDrive, Refused, actions, child, config, drive, files, header, keeper, keys,
+               locked, notices, opening, signing, state, watching)
 from .desktop import Desktop, for_programs, is_stopping
 from .notices import log, problem
 from .publishing import Publisher
@@ -56,15 +56,6 @@ def in_use(persistent, identity):
     return bool(record) and alive(record) and not record["leaving"]
 
 
-def _version_of(path):
-    """Changes whenever the file is written or replaced; None if there is none."""
-    try:
-        found = os.stat(path)
-    except OSError:
-        return None
-    return found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
-
-
 def _why_left(record, back="recovered"):
     """The reason to give for a drive whose service died: only now can anyone
     be told that it has gone."""
@@ -104,7 +95,7 @@ class Service:
         self.again = 0
         self.reason = "mounted"
         self.report = {}
-        self.retry = None                   # when to look for the host key again
+        self.retry = None                   # when to look for the host key again; None: it is here
         self.undo_at = None                 # when to try again to undo old things
         self.follow_until = 0               # how long to look for another SSH agent
         self.old = None                     # the desktop's variables before a logout
@@ -131,8 +122,10 @@ class Service:
             self.watch.wait(0.5, session=False)
 
     # -- arrival -------------------------------------------------------------------
-    def _open(self):
-        self.signers, self.doubt = _version_of(self.settings.signers), None
+    def _open(self, ask=False):
+        """The drive with its bundles opened, or with `key_problem` set. `ask`: for something
+        that the user did, so a window for the key's passphrase is no surprise."""
+        self.signers, self.doubt = files.version(self.settings.signers), None
         signers = signing.private_file(self.settings.signers, "trusted signers",
                                        others_may_read=True)
         opened = opening.load(self.mountpoint, signers, self.identity, self.settings.recipients)
@@ -140,20 +133,25 @@ class Service:
         if any(f.addressed and not f.problem for f in opened.bundles) or self._hooks("arrived"):
             self.desktop.settle()
         try:
-            opening.decrypt(opened, lambda: keys.host_key(self.settings, self.desktop.wait))
+            opening.decrypt(opened, lambda: keys.host_key(
+                self.settings, self.desktop.wait, str(self.identity) if ask else None))
             self.retry, self.key_problem = None, ""
         except Refused as exc:
             self.key_problem = str(exc)
             for found in opened.bundles:
                 if found.addressed and not found.problem:
                     found.problem = "key not available"
-            if self.retry is None:
+            if self.retry is None and not self._has_all():
                 problem(f"{exc}; its bundles are opened when it is")
             self.retry = time.monotonic() + RETRY
         for found in opened.bundles:
             if found.problem and found.problem != "key not available":
                 problem(f"bundle {found.entry.name}: {found.problem}")
         return opened
+
+    def _has_all(self):
+        """Whether the host key was there when this arrival's contents were published."""
+        return bool(self.report) and not self.report["problem"]
 
     def _hooks(self, when):
         """The computer's own hooks, then the actions that the drive names."""
@@ -181,23 +179,25 @@ class Service:
         return results
 
     def _arrive(self):
+        self.report = {}
         with self.runtime.shared() as shared:
-            old = shared.state["drives"].get(self.key, {}).get("hooks", [])
+            before = shared.state["drives"].get(self.key, {})
+            old, self.again = before.get("hooks", []), before.get("again", 0)
             shared.state["drives"][self.key] = {
                 "identity": str(self.identity), "mountpoint": self.mountpoint,
                 "mount": self.watch.mount, "pid": os.getpid(),
-                "started": child.start_time(os.getpid()), "again": 0, "leaving": False,
+                "started": child.start_time(os.getpid()), "again": self.again,
+                "leaving": False,
                 "hooks": old, "report": {}}
-            self.again = 0
             shared.save()
-        opened = self._open()
+        opened = self._open(ask=True)
         self.raw = opened.raw
         log(f"drive {self.identity}: signed by {opened.signer}, sequence {opened.header.sequence}")
         self.report = {"from": fingerprint(opened.raw, self.settings), "signer": opened.signer,
                        "sequence": opened.header.sequence, "bundles": opening.describe(opened),
                        "actions": self._look_up_actions(opened.header.actions), "hooks": [],
                        "header": digest(opened.raw), "problem": self.key_problem,
-                       "kept": [], "locked": [], "stamps": {}, "done": False}
+                       "kept": [], "locked": [], "stamps": {}, "done": False, "again": self.again}
         self._publish(opened)
         with self.runtime.shared() as shared:       # due from now on, also after a crash
             self.watch.check()
@@ -297,7 +297,8 @@ class Service:
             freed = self.publisher.freed(shared.state["places"])
             if not freed:
                 self._note_kept(shared)
-        asked = again != self.again or slept
+        called = again != self.again        # somebody ran `start`
+        asked = called or slept
         if asked:                           # it may have been sealed elsewhere meanwhile
             self.again = again
             folder = drive.open_folder(self.mountpoint)
@@ -313,10 +314,18 @@ class Service:
         if self.doubt is not None:          # nothing is opened until that is settled
             return False
         moved = time.monotonic() < self.follow_until and self.publisher.agent_moved()
-        if freed or moved or written or self._key_is_there():
-            opened = self._open()
+        waiting = self.retry is not None
+        if (freed or moved or written) and not waiting or waiting and (
+                called or self._key_is_there()):
+            opened = self._open(ask=called)
             if opened.raw != self.raw:
                 return True
+            if self.key_problem and self._has_all():
+                # Locked since then: what is published stays, and this waits for the key.
+                with self.runtime.shared() as shared:
+                    self._note_kept(shared)
+                self._answered()
+                return False
             shown = "bundles", "locked", "stamps", "problem"
             before = [self.report[k] for k in shown]
             self.report.update(bundles=opening.describe(opened), problem=self.key_problem)
@@ -326,12 +335,19 @@ class Service:
             else:
                 with self.runtime.shared() as shared:
                     self._note_kept(shared)
+        self._answered()
         return False
+
+    def _answered(self):
+        """Tell those who ran `start` that the drive was looked at since."""
+        if self.report["again"] != self.again:
+            self.report["again"] = self.again
+            self._save_report()
 
     def _check_signer(self, asked):
         """Refused if this computer does not trust the drive's signer any more. The file is
         looked at whenever it changed, so that taking a key out of it is enough."""
-        version = _version_of(self.settings.signers)
+        version = files.version(self.settings.signers)
         if version is not None and version == self.signers and self.doubt is None and not asked:
             return
         try:
@@ -350,7 +366,8 @@ class Service:
 
     def _key_is_there(self):
         """Look again, now and then, for a host key that was not available."""
-        if self.retry is None or time.monotonic() < self.retry:
+        if self.retry is None or time.monotonic() < self.retry and not any(
+                keeper.condition(path) == "unlocked" for path in self.settings.key_files()):
             return False
         self.retry = time.monotonic() + RETRY
         try:

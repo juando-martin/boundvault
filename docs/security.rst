@@ -46,7 +46,10 @@ What is not protected
   ``boundvault source encrypt``, for whoever has or guesses the passphrase. A program that
   runs as you can wait until you type it.
 * **Swap and hibernation without encryption.** Secrets in memory can reach
-  the disk that way.
+  the disk that way. The unlocked host key is kept out of the swap if the system allows it,
+  but not its copies while ``age`` works, and nothing keeps it out of a hibernation image.
+* **A program that runs as you, while the host key is unlocked.** It cannot take the key, but
+  it can have bundles opened, and read what is published.
 * **Other files on the drive**, such as a KeePass database.
 * **A future quantum computer**, together with a copy of the drive made
   today.
@@ -60,7 +63,7 @@ Rules that the program keeps
   are opened without following links, and read once with a size limit.
 * Secrets go through pipes and files in memory: never into arguments, logs,
   messages or files on a disk. The source folder and a host key file, which
-  you made yourself, are the exceptions.
+  you made yourself, are the exceptions; both can have a passphrase.
 * Published files are private (mode 600) and in memory.
 
 Not tried yet
@@ -68,6 +71,7 @@ Not tried yet
 
 It was tried on systems based on Debian 13 and Ubuntu 22.04, with a virtual FAT stick:
 shutdown, logout, suspend, pulling the stick and a power cut. Suspend was tried on real
-computers too. Files that a drive unlocks (:ref:`locked-files`) are in daily use with a real
+computers too. A window for the host key's passphrase was tried on Debian 13 with X11, not yet
+on Wayland or Ubuntu 22.04. Files that a drive unlocks (:ref:`locked-files`) are in daily use with a real
 stick since December 2026. Not tried: one stick used by two computers at once. The format may
 still change; every drive must then be sealed again.

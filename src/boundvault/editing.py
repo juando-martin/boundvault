@@ -276,8 +276,8 @@ def apply(root, key, state, steps, dry_run=False):
         if not dry_run:
             for name in changed:
                 _write(root, name, folder.drives[name])
-            # Last: an interruption may leave a drive listed under two names, which the same
-            # steps again put right, but never one that is not listed any more.
+            # Last: an interruption then leaves a drive under two names rather than none. The
+            # same steps again put that right, also if two names exchange their drives.
             for path in gone:
                 os.unlink(path)
     return {"dry_run": dry_run, "contents_checked": not drives.unknown, "changes": changes, "drives": reports,

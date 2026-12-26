@@ -51,6 +51,8 @@ It opens the credentials on this computer. With age 1.4 or later, use
    mkdir -p ~/.config/boundvault && cd ~/.config/boundvault
    age-keygen -o host.key
 
+You can give it a passphrase later (:ref:`host-key-passphrase-setup`).
+
 2. Make the signing key
 -----------------------
 

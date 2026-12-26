@@ -65,6 +65,12 @@ Names of the \fB[source.NAME]\fR tables to try for the host key, in this order. 
 .TP
 \fBwait\fR (default: 30)
 Seconds, 0 to 600, to wait at login for the desktop, its keyring and its SSH agent.
+.TP
+\fBaskpass\fR (default: none)
+The program that asks for passphrases in a window: a path, or a name that the services of systemd find too. It gets the question as its only argument and writes the answer to its output. For the host key the default is \fBSSH_ASKPASS\fR of the user manager, then OpenSSH\(aqs usual program. For other passphrases \fBSSH_ASKPASS\fR goes first.
+.TP
+\fBpassphrase_wait\fR (default: 120)
+Seconds, 10 to 600, to wait for the passphrase of the host key, for all attempts together, when a drive asks. The \fBarrived\fR programs wait as long. It does not count for \fBboundvault unlock\fR.
 .SS [source.NAME]: where the host key is
 .PP
 NAME is yours to choose. \fBtype\fR decides the other keys:
@@ -83,6 +89,29 @@ secret\-tool store \-\-label="boundvault host key" \e
 .fi
 .RE
 .RE
+.SS Giving the host key a passphrase
+.PP
+With a readable \fBhost.key\fR, a drive and a copy of this computer\(aqs disk are enough to read what the drive has. With a strong passphrase they are not.
+.PP
+.RS 4
+.nf
+boundvault host\-key encrypt
+boundvault unlock                               # try it, best with a drive too
+boundvault host\-key encrypt \-\-delete\-readable
+.fi
+.RE
+.IP \(bu 3
+Let a password generator make the passphrase: whoever has a copy of the file can guess without limit and needs no drive.
+.IP \(bu 3
+Keep it on paper too. Do not keep it only in a password database that needs this host key to open. If it is lost, no secret is lost: make a new host key and seal the drives for it.
+.IP \(bu 3
+Old backups can still have the readable key. If one may have got out, make a new host key instead.
+.IP \(bu 3
+If the passphrase leaked, make a new host key as well: a copy of the file from before the change still opens with the old passphrase.
+.PP
+The window is that of the program in \fBaskpass\fR. Services do not have the variables of your shell, so set it if \fBboundvault status\fR notes that no program was found.
+.PP
+If that program can store passphrases, saving this one means that no window appears once the desktop\(aqs keyring is open. The host key is then only as safe as your login password. To go back, delete the stored passphrase in the keyring\(aqs own program, or give the key a new one.
 .SS [seal]: sealing drives
 .TP
 \fBsource\fR

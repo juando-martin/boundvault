@@ -77,6 +77,17 @@ Other users must not be able to write to it. A complete example:
      - 30
      - Seconds, 0 to 600, to wait at login for the desktop, its keyring and
        its SSH agent.
+   * - ``askpass``
+     - none
+     - The program that asks for passphrases in a window: a path, or a name that the services
+       of systemd find too. It gets the question as its only argument and writes the answer to
+       its output. For the host key the default is ``SSH_ASKPASS`` of the user manager, then
+       OpenSSH's usual program. For other passphrases ``SSH_ASKPASS`` goes first.
+   * - ``passphrase_wait``
+     - 120
+     - Seconds, 10 to 600, to wait for the passphrase of the host key, for all attempts
+       together, when a drive asks. The ``arrived`` programs wait as long. It does not count
+       for ``boundvault unlock``.
 
 ``[source.NAME]``: where the host key is
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -95,6 +106,36 @@ NAME is yours to choose. ``type`` decides the other keys:
 
       secret-tool store --label="boundvault host key" \
           application boundvault host "$(hostname)" < host.key
+
+.. _host-key-passphrase-setup:
+
+Giving the host key a passphrase
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With a readable ``host.key``, a drive and a copy of this computer's disk are enough to read
+what the drive has. With a strong passphrase they are not.
+
+.. code-block:: sh
+
+   boundvault host-key encrypt
+   boundvault unlock                               # try it, best with a drive too
+   boundvault host-key encrypt --delete-readable
+
+* Let a password generator make the passphrase: whoever has a copy of the file can guess
+  without limit and needs no drive.
+* Keep it on paper too. Do not keep it only in a password database that needs this host key to
+  open. If it is lost, no secret is lost: make a new host key and seal the drives for it.
+* Old backups can still have the readable key. If one may have got out, make a new host key
+  instead.
+* If the passphrase leaked, make a new host key as well: a copy of the file from before the
+  change still opens with the old passphrase.
+
+The window is that of the program in ``askpass``. Services do not have the variables of your
+shell, so set it if ``boundvault status`` notes that no program was found.
+
+If that program can store passphrases, saving this one means that no window appears once the
+desktop's keyring is open. The host key is then only as safe as your login password. To go
+back, delete the stored passphrase in the keyring's own program, or give the key a new one.
 
 ``[seal]``: sealing drives
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

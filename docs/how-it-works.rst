@@ -90,11 +90,28 @@ service for each drive, which does this:
    checks their hashes. The drive can be unmounted at any time.
 4. It gets the host key and opens the bundles in memory. If the desktop
    keyring is still locked, it waits a little and then tries again every
-   15 seconds.
+   15 seconds. If the key has a passphrase and is locked, a window asks for it,
+   once for all drives (:ref:`host-key-passphrase`).
 5. It publishes the items.
 6. It runs the ``arrived`` hooks of the computer and the ``arrived``
    programs of the actions that the drive names. They run even if a bundle
    could not be opened.
+
+.. _host-key-passphrase:
+
+A host key with a passphrase
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The first drive that needs the key makes a window ask for its passphrase. A small process
+then keeps the key and opens the bundles of every drive, until you log out or run
+``boundvault lock``. It writes the key to no file and gives it to no other program.
+
+* The ``arrived`` programs wait for your answer, for two minutes in all
+  (``passphrase_wait``). After that, if you close the window, or after three wrong
+  passphrases they run without the credentials of the drive.
+* boundvault does not ask again by itself. It asks when you plug a drive in, log in with a
+  drive in, or run ``start``. ``boundvault unlock`` opens the drives that wait at once.
+* ``boundvault lock`` withdraws nothing. What is published stays until its drive goes.
 
 A bundle that is missing, damaged or cannot be opened is skipped and
 reported. The others are still used.
