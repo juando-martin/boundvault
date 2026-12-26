@@ -579,12 +579,13 @@ def _stop(args, settings):
     return reporting.STATUS[result]
 
 
-def _sealed_again(record):
-    """Whether the drive's header is another than the one in use, None if not known."""
-    return child.bounded(lambda: _has_other_header(record), None)
+def _seal_now(record):
+    """What the drive has instead of the header in use: "same", "other", "gone" if nothing is
+    sealed on it any more, None if not known."""
+    return child.bounded(lambda: _compare_header(record), None)
 
 
-def _has_other_header(record):
+def _compare_header(record):
     used = record.get("report", {}).get("header")
     if not used or not serving.alive(record) or \
             (watching.mount(record["mountpoint"]) or [])[:2] != record["mount"][:2]:
@@ -592,11 +593,11 @@ def _has_other_header(record):
     try:
         folder = drive.open_folder(record["mountpoint"])
         try:
-            return serving.digest(drive.read_header(folder)) != used
+            return "same" if serving.digest(drive.read_header(folder)) == used else "other"
         finally:
             os.close(folder)
     except NotSealed:
-        return True
+        return "gone"
     except (Refused, OSError):
         return None
 
@@ -618,11 +619,12 @@ def _published(settings):
         record = drives.get(key, {})
         report = record.get("report", {})
         mine = [p.partition(":")[::2] for p, owner in places.items() if owner == key]
+        seal = _seal_now(record) if record and lock is None else None
         result[key] = {
             "id": record.get("identity"), "mountpoint": record.get("mountpoint"),
             "running": lock is None, "ready": report.get("done", False),
             "signer": report.get("signer"), "sequence": report.get("sequence"),
-            "sealed_again": _sealed_again(record) if record and lock is None else None,
+            "sealed_again": seal and seal == "other", "seal_gone": seal and seal == "gone",
             "problem": report.get("problem", ""), "bundles": report.get("bundles", []),
             "actions": report.get("actions", []), "hooks": report.get("hooks", []),
             "locked": report.get("locked", []),
@@ -714,6 +716,9 @@ def _show_status(drives, others, wrong):
         if found["sealed_again"]:
             print("  SEALED AGAIN since then. To use the new contents: "
                   f"boundvault {shlex.quote(found['mountpoint'])}")
+        if found["seal_gone"]:
+            print("  NOTHING IS SEALED ON IT any more. What it brought stays until it is unplugged, "
+                  f"or until:\n  boundvault stop {shlex.quote(found['mountpoint'])}")
         if found["running"] and not found["ready"]:
             print("  not ready yet")
         for name in found["files"]:

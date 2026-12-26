@@ -627,6 +627,8 @@ boundvault status
 
 Shows by name what is published and by which drive, who signed it and its sequence
 number. ``SEALED AGAIN`` means that the drive has another seal than the one in use.
+``NOTHING IS SEALED ON IT`` means that the folder ``boundvault`` was deleted, or the drive
+formatted, while it was in use: what it brought stays until it is unplugged or stopped.
 
 It also shows the drives that are in and not in use, why, and what to do. Drives without
 anything of boundvault are among them if they can be unplugged. For this it reads the
@@ -671,6 +673,8 @@ missing, or that has nothing for this computer, is in use too. Each has:
 * ``ready``: whether everything was published and the programs ran.
 * ``signer`` and ``sequence``: who signed it, and the number of the seal.
 * ``sealed_again``: whether the drive has another seal now, null if that cannot be told.
+* ``seal_gone``: whether nothing is sealed on it any more, null if that cannot be told.
+  ``sealed_again`` is false then.
 * ``problem``: why the host key is missing, else empty.
 * ``bundles``, ``actions``, ``hooks`` and ``locked``: as in ``start``.
 * ``files``, ``variables`` and ``ssh_keys`` (public halves): what it has published.

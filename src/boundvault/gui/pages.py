@@ -377,7 +377,10 @@ class RemovePage(Page):
         """Read the list, each time anew: a program may have changed it since. Then a dry run,
         which says whether the list can be changed so."""
         self.show(label("Looking at the list…", "bv-big"), Gtk.Spinner(active=True, halign=Gtk.Align.START))
-        there = (self.row.mountpoint, self.row.id) in {(row.mountpoint, row.id) for row in self.window.view.plugged}
+        now = [row for row in self.window.view.plugged if (row.mountpoint, row.id) == (self.row.mountpoint, self.row.id)]
+        there = bool(now)
+        if len(now) == 1 and now[0].listed == self.row.listed:
+            self.row = now[0]               # it may have been emptied or sealed since
 
         def done(status, answer, errors):
             if status or model.failed(answer):
@@ -418,7 +421,7 @@ class RemovePage(Page):
                 self.failure("It was not taken off the list", status, answer, errors, button("Check again", self.begin))
                 return
             self.show(label(f"{self.row.title} is off the list", "bv-big"),
-                      label("Nothing on the stick was changed, and your computers still accept it. " + model.GIVEN_UP),
+                      label(model.left_on(self.row)),
                       self.buttons(button("Back to the sticks", self.window.leave, main=True)))
         self.run(["source", "apply", "--json"], done, data=self.steps)
         self.step = "writing"               # not to be cut in the middle

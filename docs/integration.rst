@@ -231,6 +231,9 @@ Calling the commands
      - ``--expect`` of ``seal``, ``start`` and ``stop``, and ``expect`` in ``drive-add``.
    * - ``source-remove``
      - ``source remove``, and ``expect`` in ``drive-remove``.
+   * - ``seal-gone``
+     - ``seal_gone`` in ``status``. Without it, ``sealed_again`` is also true for a drive on
+       which nothing is sealed any more. In both cases what is published stays as it is.
    * - ``stop``
      - ``stop``.
    * - ``status-details``

@@ -13,7 +13,7 @@ PLACE = "/media/me/DAILY"
 def used(**changes):
     """A drive in use with which nothing is wrong."""
     return {"id": "S1:AAAA-0001", "mountpoint": PLACE, "running": True, "ready": True, "signer": "desktop",
-            "sequence": 4, "sealed_again": False, "problem": "", "name": "daily", "label": "DAILY", "hooks": [],
+            "sequence": 4, "sealed_again": False, "seal_gone": False, "problem": "", "name": "daily", "label": "DAILY", "hooks": [],
             "locked": [], "kept": [], "files": ["sync/rclone.conf"], "variables": [], "ssh_keys": [],
             "bundles": [{"name": "cloud", "state": "ok", "problem": ""}],
             "actions": [{"name": "sync", "registered": True, "status": 0, "error": ""}], **changes}
@@ -55,7 +55,7 @@ class States(unittest.TestCase):
     def test_green_needs_every_fact(self):
         """A field that is missing, null or of another kind never gives green."""
         green = used()
-        for name in ("running", "ready", "signer", "sequence", "sealed_again", "problem", "hooks", "locked", "kept",
+        for name in ("running", "ready", "signer", "sequence", "sealed_again", "seal_gone", "problem", "hooks", "locked", "kept",
                      "files", "variables", "ssh_keys", "bundles", "actions"):
             for bad in (None, "?", 7, {}, [7]):
                 if isinstance(bad, type(green[name])) and bad != [7] or bad == [7] and name in (
@@ -202,6 +202,32 @@ class Removal(unittest.TestCase):
         look = source(listed(now={"bundles": [], "actions": ["other"]}))
         lines, _ = model.removal(look, row(used(), look))
         self.assertIn(("Last sealed with", "program other"), lines)
+
+    def test_emptied_by_its_owner(self):
+        """Not a new seal: it is offered to stop it, and to take it off the list."""
+        bare = listed(now=None, seal_needed=True, reasons=["not sealed yet"])
+        found = row(used(seal_gone=True), source(bare))
+        self.assertEqual((found.mark, found.button), ("warn", "stop"))
+        self.assertIn("Nothing is sealed on the stick any more", found.text)
+        self.assertEqual(row(used(seal_gone=True, problem="key not available"), source(bare)).button, "stop")
+        for words in ("stays until you stop", "take it off the list"):
+            self.assertIn(words, found.reason)
+        lines, notes = model.removal(source(bare), found)
+        notes = "\n".join(text for _, text in notes)
+        self.assertNotIn("Last sealed with", dict(lines))
+        self.assertIn("still listed for the program sync", notes)
+        self.assertIn("stays in use until you stop", notes)
+        self.assertNotIn("still accept", notes)
+        self.assertNotIn("take it off", row(used(seal_gone=True), sealing=False).reason)
+        # Stopped, or plugged in again.
+        idle = {"id": "S1:AAAA-0001", "mountpoint": PLACE, "state": "not-sealed", "problem": "", "advice": "",
+                "name": "daily", "label": "DAILY", "signer_key": None}
+        found = row(idle, source(bare))
+        self.assertEqual(found.button, "seal")
+        self.assertIn("nothing is sealed on it", found.text)
+        self.assertIn("take it off the list", found.reason)
+        self.assertNotIn("in use", model.left_on(found))
+        self.assertNotIn("take it off", row({**idle, "name": None}, source(name=None)).reason)
 
     def test_steps(self):
         self.assertEqual(model.remove_steps("daily", "S1:X"),

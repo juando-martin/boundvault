@@ -892,6 +892,7 @@ client of the commands, and everything works without it. The manual describes it
 | Not a boundvault stick | `others`: `not-sealed` | Set up, where sticks are sealed |
 | Not in use | `others`: `not-started` | Use |
 | Getting ready | `ready` false without a `problem` | none |
+| Nothing is sealed on it any more | `seal_gone` | Stop using |
 | Needs this computer's key | `problem`, `key` | Unlock, or Look again |
 | Must be sealed again | `source show --drive`: `seal_needed` | Seal |
 | What is on it is not what is in use | `sealed_again` | Read it again |
@@ -918,7 +919,8 @@ the seal then fails, the stick stays listed and says that it must be sealed.
 
 **Taking off the list** is offered for every listed stick, in or not, below Details: it is
 rarely the next step, so it is not the one button. A stick that is listed to carry nothing says
-so and points there. The page comes from `source apply --dry-run` and says what does **not**
+so and points there, and so does one that is in and has nothing sealed on it: its owner may have
+emptied it. The page comes from `source apply --dry-run` and says what does **not**
 happen: nothing on the stick changes, and it is still accepted. It does not offer to seal the
 stick empty first: deleting its folder does the same without a passphrase and without a state in
 between, and neither reaches an older copy. It names the actions that are still listed, as

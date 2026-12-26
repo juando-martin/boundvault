@@ -533,6 +533,23 @@ class Publishing(Published):
         self.box.set_mounts(one=None)
         self.box.end(service)
 
+    def test_emptied_while_in_use(self):
+        """Not a new seal, and what it brought stays until it is stopped."""
+        service = self.up()
+        self.box.wait(lambda: self.shown()["ready"])
+        self.assertIs(self.shown()["seal_gone"], False)
+        shutil.rmtree(self.header.parent)
+        found = self.shown()
+        self.assertEqual((found["sealed_again"], found["seal_gone"]), (False, True))
+        self.assertIn("sync/rclone.conf", self.box.files())
+        out = self.box.command("status")
+        self.assertIn("NOTHING IS SEALED ON IT", out)
+        self.assertIn(f"boundvault stop {self.mount}", out)
+        self.assertNotIn("SEALED AGAIN", out)
+        self.box.command("stop", str(self.mount))
+        self.box.end(service)
+        self.box.assert_empty()
+
     def others(self):
         answer = json.loads(self.box.command("status", "--json"))
         self.assertEqual(answer["drives"], [])

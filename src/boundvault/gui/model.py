@@ -31,6 +31,7 @@ class Row:
     listed: str = None              # its name in the source folder
     details: list = dataclasses.field(default_factory=list)
     reason: str = ""                # of the program, below the text
+    bare: bool = False              # plugged in, and nothing is sealed on it
     foreign: str = None             # not trusted: the key that signed it, not verified ("" if not known)
 
 
@@ -106,11 +107,14 @@ def _judge(entry, shown, sealing):
     problem = need(entry, "problem", str)
     if not need(entry, "ready", bool) and not problem:
         raise _Seen(BUSY, "Getting ready")
+    if entry.get("seal_gone") is True:      # neither its key nor a seal is the next step: it may be given up
+        raise _Seen(WARN, "Nothing is sealed on the stick any more", "stop",
+                    "What it brought stays until you stop using it or pull it")
     if problem:
         key = entry.get("key")
         raise _Seen(WARN, "Needs this computer's key", "unlock" if key == "locked" else "look", problem)
     # Everything that green depends on is asked for before anything is judged.
-    again = need(entry, "sealed_again", bool)
+    again, _ = need(entry, "sealed_again", bool), need(entry, "seal_gone", bool)
     signer, _ = need(entry, "signer", str), need(entry, "sequence", int)
     bundles = tables(entry, "bundles")
     states = [need(b, "state", str) for b in bundles]
@@ -166,6 +170,8 @@ def _count(files, variables, keys):
     return "It provides " + (", ".join(parts) or "nothing")
 
 
+#: Below the state of a listed stick on which nothing is sealed.
+BARE = "If you do not need it any more, take it off the list, under Details"
 #: Below the state of a stick that is listed for nothing.
 EMPTY = "It is listed to carry nothing. If you do not need it any more, take it off the list, under Details"
 
@@ -188,6 +194,7 @@ def _row(entry, shown, sealing, source_problem):
     row = Row(_title(entry, listed), UNKNOWN, "", mountpoint=entry.get("mountpoint"), id=entry.get("id"),
               listed=listed)
     state = entry.get("state")
+    row.bare = entry.get("seal_gone") is True or state == "not-sealed"
     problem = clean(entry.get("problem") or "")
     if "running" in entry:
         if entry["running"] is False:
@@ -209,7 +216,7 @@ def _row(entry, shown, sealing, source_problem):
         if state == "not-trusted":
             row.foreign = clean(entry.get("signer_key") or "")
     elif state == "not-sealed":
-        row.text = "Not a boundvault stick" if not listed else "Listed here, but not sealed yet"
+        row.text = "Not a boundvault stick" if not listed else "Listed here, but nothing is sealed on it"
         row.button = "seal" if listed else "setup" if sealing else ""
     elif state == "not-started":
         row.mark, row.text, row.button = INFO, "Not in use", "start"
@@ -218,7 +225,7 @@ def _row(entry, shown, sealing, source_problem):
     if row.button in ("seal", "setup", "stop", "start", "reread") and not (row.id and row.mountpoint):
         # Every change says which drive it means, so that it never meets another one.
         row.mark, row.text, row.button = UNKNOWN, "It has no identity that boundvault can use", "look"
-    row.reason = clean(". ".join(filter(None, [row.reason, EMPTY if empty else ""])))
+    row.reason = clean(". ".join(filter(None, [row.reason, EMPTY if empty else BARE if listed and row.bare else ""])))
     row.details = details(entry, listed)
     return row
 
@@ -362,6 +369,14 @@ GIVEN_UP = ("If you have the stick, delete the folder “boundvault” on it, wh
             "which deletes everything on it.")
 
 
+def left_on(row):
+    """What is left of a stick that is taken off the list, and what to do about it."""
+    if row.bare:
+        return "Nothing is sealed on the stick, so there is nothing to delete on it." + (
+            " What it brought stays in use until you stop using it or pull it." if row.button == "stop" else "")
+    return "Nothing on the stick was changed, and your computers still accept it. " + GIVEN_UP
+
+
 def removal(source, row):
     """What the page for taking a stick off the list says: (lines, notes). `source`: the answer of
     `source show`, with `--drive` if the stick is in, which knows better what is on it."""
@@ -377,6 +392,8 @@ def removal(source, row):
                                   "stick, do that first.")))
     if entry.get("problem"):
         notes.append((UNKNOWN, "Not known what it is listed to carry: " + clean(entry["problem"])))
+    if row.bare:
+        return lines, [*notes, (INFO, "Only the list in your source folder changes. " + left_on(row))]
     notes += [(INFO, "Only the list in your source folder changes, nothing on the stick. What was sealed on it stays "
                      "there, and your computers still accept it."),
               (INFO, GIVEN_UP + " This window does neither."),

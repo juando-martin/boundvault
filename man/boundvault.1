@@ -416,7 +416,7 @@ boundvault status \-\-watch
 .fi
 .RE
 .PP
-Shows by name what is published and by which drive, who signed it and its sequence number. \fBSEALED AGAIN\fR means that the drive has another seal than the one in use.
+Shows by name what is published and by which drive, who signed it and its sequence number. \fBSEALED AGAIN\fR means that the drive has another seal than the one in use. \fBNOTHING IS SEALED ON IT\fR means that the folder \fBboundvault\fR was deleted, or the drive formatted, while it was in use: what it brought stays until it is unplugged or stopped.
 .PP
 It also shows the drives that are in and not in use, why, and what to do. Drives without anything of boundvault are among them if they can be unplugged. For this it reads the headers of the drives, and nothing else on them.
 .PP
@@ -459,6 +459,8 @@ JSON:
 \fBsigner\fR and \fBsequence\fR: who signed it, and the number of the seal.
 .IP \(bu 3
 \fBsealed_again\fR: whether the drive has another seal now, null if that cannot be told.
+.IP \(bu 3
+\fBseal_gone\fR: whether nothing is sealed on it any more, null if that cannot be told. \fBsealed_again\fR is false then.
 .IP \(bu 3
 \fBproblem\fR: why the host key is missing, else empty.
 .IP \(bu 3

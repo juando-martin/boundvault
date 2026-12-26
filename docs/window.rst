@@ -44,6 +44,11 @@ Each stick has a sign, a sentence and at most one button, the next useful step:
    * - What is on the stick is not what is in use
      - It was sealed while it was in. **Read it again** looks first whether the new
        contents can be trusted.
+   * - Nothing is sealed on the stick any more
+     - Its folder ``boundvault`` was deleted while it was in use. What it brought stays until
+       you press **Stop using** or pull it. If you gave it up, take it off the list (below).
+   * - Listed here, but nothing is sealed on it
+     - **Seal** it, or take it off the list if you do not need it any more.
    * - Needs this computer's key
      - The host key cannot be had. The reason is below.
    * - In use, but something failed

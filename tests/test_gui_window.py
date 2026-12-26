@@ -235,6 +235,22 @@ def case_take_off_plugged(user):
     user.see("It was not taken off the list", "spare is another drive by now")
 
 
+def case_take_off_emptied(user):
+    """Its owner deleted everything on it while it was in use."""
+    now = world()
+    now["status"]["drives"][1]["seal_gone"] = True
+    now["shown"][MOUNTS["spare"]]["drives"][1].update(now=None, reasons=["not sealed yet"])
+    user.change(status=now["status"], shown=now["shown"])
+    user.window.refresh()
+    user.see("Nothing is sealed on the stick any more", "take it off the list, under Details")
+    assert not user.button("Seal…") and not user.button("Read it again")
+    open_details(user, "spare").clicked()
+    user.see("Take “spare” off the list?", "there is nothing to delete on it", "stays in use until you stop")
+    assert "still accept it" not in user.text()
+    user.press("Take it off the list")
+    user.see("spare is off the list", "there is nothing to delete on it")
+
+
 def case_take_off_again(user):
     """Check again shows the list as it is now, not as it was when the page was opened."""
     source = world()["source"]
@@ -382,7 +398,7 @@ CASES = {"list": {}, "seal": {}, "seal_two": {}, "cancel": {"wait": 100}, "close
          "seal_refused": {"seal_fails": True}, "another_stick": {}, "setup": {}, "stop_fails": {"other": {"stop": BUSY}},
          "no_answer": {}, "markup": {}, "left_behind": {}, "gone": {}, "twice": {}, "slow_reading": {},
          "setup_cut": {"write": 1}, "helper_holds_the_pipe": {}, "nonsense": {}, "eject": {},
-         "take_off": {"write": 1}, "take_off_plugged": {}, "take_off_again": {}}
+         "take_off": {"write": 1}, "take_off_plugged": {}, "take_off_again": {}, "take_off_emptied": {}}
 
 
 def screen():
