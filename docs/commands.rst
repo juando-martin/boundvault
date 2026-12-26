@@ -1,0 +1,701 @@
+Commands
+========
+
+::
+
+   boundvault COMMAND [OPTIONS] [MOUNTPOINT]
+
+MOUNTPOINT is the folder where the drive is mounted, such as
+``/media/me/KEYS``. ``boundvault COMMAND --help`` shows a short help, and
+:doc:`cli` has all of these texts. ``boundvault --version`` shows the version
+alone.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 62
+
+   * - To do this
+     - Use
+   * - Check or write a drive
+     - ``seal``, ``source show``, ``source apply``
+   * - Keep the secrets of the source folder encrypted
+     - ``source encrypt``, ``source put``, ``source new-key``
+   * - Keep a file encrypted here until a drive is in
+     - ``locked add``, ``locked list``, ``locked remove``, ``locked write``,
+       ``locked check``
+   * - See what a drive has
+     - ``inspect``
+   * - Publish it, see it, withdraw it
+     - ``start``, ``serve``, ``status``, ``cleanup``
+   * - Say what programs run
+     - ``action add``, ``action list``, ``action remove``
+   * - Start by itself
+     - ``udevmon``
+   * - Ask for the version and features
+     - ``version``
+
+.. _exit-statuses:
+
+Exit statuses
+-------------
+
+``result`` is the word for the same thing in the JSON output.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 10 28 62
+
+   * - Status
+     - ``result``
+     - Meaning
+   * - 0
+     - ``ok``
+     - Done.
+   * - 1
+     - ``failed``
+     - Something else went wrong; the message says what.
+   * - 1
+     - ``incomplete``
+     - The drive is trusted, but a bundle or locked file for this computer cannot
+       be used, or only in part.
+   * - 1
+     - ``action-failed``
+     - Everything was published, but a hook or action failed.
+   * - 1
+     - ``exists``
+     - There is one already, and you did not say that it may be replaced.
+   * - 1
+     - ``different``
+     - Two things that must be the same differ: a readable file of the source
+       folder and its encrypted copy, or what ``locked check`` compares.
+   * - 1
+     - ``not-registered``
+     - ``locked``: there is no file of that name.
+   * - 1
+     - ``not-written``
+     - ``locked check``: the encrypted file is not there yet.
+   * - 1
+     - ``key-not-on-drive``
+     - ``locked check``: the drive does not bring the unlocking key. The message
+       names those that it brings.
+   * - 1
+     - ``unusable``
+     - ``locked``: the registration is wrong, or the encrypted file does not open
+       with the drive's key.
+   * - 2
+     -
+     - Wrong usage.
+   * - 3
+     - ``not-sealed``
+     - The drive has nothing of boundvault.
+   * - 4
+     - ``not-trusted``
+     - The signature, the header or the drive's identity is not right.
+   * - 5
+     - ``not-for-this-computer``
+     - The drive is trusted, but no bundle is for this computer.
+   * - 6
+     - ``key-not-available``
+     - The drive is trusted, but the host key cannot be had now.
+   * - 7
+     - ``not-listed``
+     - The source folder does not have this drive.
+   * - 8
+     - ``cannot-seal``
+     - This computer has no source folder or no signing key.
+   * - 9
+     - ``no-passphrase``
+     - A passphrase (of the signing key or the source folder) was wrong, not
+       given, or could not be asked for.
+   * - 130
+     -
+     - Interrupted with Ctrl-C.
+
+JSON output
+-----------
+
+With ``--json`` a command prints one JSON value, for programs. It has names
+and places, never contents. Ignore fields that you do not know: new ones may
+come.
+
+``inspect`` and ``start --wait`` print their **whole answer** for every trusted
+drive, also when the exit status is not 0. That is so for these values of
+``result``: ``ok``, ``incomplete``, ``action-failed``,
+``not-for-this-computer`` and ``key-not-available``.
+
+With any other ``result``, and for the other commands whenever they fail, there
+are only ``result`` and ``error`` (the message), and the message goes to
+standard error too. ``status``, ``version`` and ``action list`` have no
+``result`` when they succeed.
+
+boundvault seal
+---------------
+
+::
+
+   boundvault seal [--source DIR] [--key FILE] [--dry-run] [--json] MOUNTPOINT
+
+Encrypts what the source folder lists for this drive, signs it, writes it and
+reads it back. It first shows what the drive will carry, by name.
+
+``--source DIR``
+   The source folder. Default: ``source`` in ``[seal]`` of the configuration.
+
+``--key FILE``
+   The SSH signing key. Default: ``key`` in ``[seal]``.
+
+``--dry-run``
+   Check everything and show it, but write nothing. Needs no signing key.
+
+``--json``
+   Print JSON. The passphrase is then asked for only by the SSH agent or in a
+   window (an askpass program), never in the terminal, and for at most 10
+   minutes.
+
+Sealing changes only the drive. If this computer has it in use, it goes on with what
+it had before, and ``seal`` says so: ``boundvault MOUNTPOINT`` then takes the new contents.
+
+Do not pull the drive before you see ``sealed and read back``. While ``seal``
+waits for the passphrase the drive cannot be unmounted.
+
+Without ``--json``, the passphrase is asked for in a window if the desktop has
+an askpass program, and otherwise in the terminal.
+
+If the source folder is encrypted, its passphrase is asked for first, and tried
+for the signing key too. You are asked a second time only if the signing key has
+another one. A dry run asks for nothing, so it cannot check what is inside the
+encrypted files; ``contents_checked`` is then false.
+
+JSON: ``dry_run``; ``in_use``, true if this computer still has the drive's earlier
+contents in use, null if that cannot be told; ``contents_checked``; ``drive`` with ``id``, ``serial``, ``fs_uuid`` and
+``name``; ``bundles``, each with ``name``, ``hosts`` and ``items``;
+``actions``; ``sequence`` and ``sealed`` (the time), both null after a dry
+run.
+
+boundvault source show
+----------------------
+
+::
+
+   boundvault source show [--drive MOUNTPOINT] [--source DIR] [--key FILE] [--json]
+
+Shows the computers, bundles and drives of the source folder, and for each
+drive whether it must be sealed again and why. It asks for no passphrase and
+shows no contents. On a computer that does not seal it says so, which is no
+error.
+
+``--drive MOUNTPOINT``
+   Look at the drive mounted there and compare with what is on it. Without
+   this option the comparison is with what this computer sealed last.
+
+``--source DIR``, ``--key FILE``
+   As for ``seal``.
+
+``--json``
+   Print JSON.
+
+JSON:
+
+* ``can_seal``, and ``problem`` if it is false; ``source``, the folder.
+* ``hosts``: ``name``, ``bundles`` and ``self``, true for the computer on
+  which you run it.
+* ``bundles``: ``name``, ``hosts``, ``items`` (``type``, ``dest``, ``env``, and
+  for an ``unlock-key`` ``name`` and ``recipient``) and ``problem``.
+* ``drives``: ``name``, ``serial``, ``fs_uuid``; ``now`` and ``after`` (what
+  the drive has, and what it would have after a seal, null if not known), each
+  with ``actions`` and ``bundles`` (``name``, ``hosts`` and ``other_keys``, the
+  number of keys that belong to no listed computer); ``seal_needed``, true,
+  false or null if not known; ``reasons``; ``problem``.
+* ``encrypted``: whether the folder is; ``contents_checked``, false if there are
+  contents that only the passphrase could show, or a bundle with a problem;
+  ``readable``, the files of an encrypted folder that are still readable.
+* ``drive``: null, or with ``--drive`` its ``serial``, ``fs_uuid`` and
+  ``name`` (null if it is not listed).
+
+boundvault source apply
+-----------------------
+
+::
+
+   boundvault source apply [--source DIR] [--key FILE] [--dry-run] [--json] < STEPS
+
+Changes the drives of the source folder. STEPS is a JSON list on standard
+input. All steps are made or none, and a result that ``seal`` would refuse is
+refused here. No drive is written: seal it afterwards.
+
+.. code-block:: json
+
+   [{"do": "drive-add", "name": "daily", "mountpoint": "/media/me/KEYS"},
+    {"do": "drive-set", "name": "daily",
+     "add_bundles": ["cloud"], "remove_bundles": [],
+     "add_actions": ["kp-sync"], "remove_actions": []}]
+
+``drive-add`` lists the drive mounted at ``mountpoint``, an absolute path, under
+``name``.
+``drive-set`` changes what a listed drive carries; leave out the lists that
+you do not need. What is so already is left alone.
+
+``--source DIR``, ``--key FILE``
+   As for ``seal``.
+
+``--dry-run``
+   Check and show the change, write nothing.
+
+``--json``
+   Print JSON.
+
+JSON: ``dry_run``; ``contents_checked``, as in ``seal``; ``changes``, each with ``do``, ``name``, ``changed`` and
+``text``; ``drives``, every drive that a step names, changed or not, as in
+``source show``; ``seal_again``, the names of those that must be sealed. So
+after a seal that failed, the same steps again tell whether the drive must still
+be sealed.
+
+boundvault source encrypt
+-------------------------
+
+::
+
+   boundvault source encrypt [--delete-readable] [--source DIR] [--json]
+
+Encrypts the secrets of the source folder with a passphrase. It writes an
+encrypted file beside each readable one, and compares the two. It deletes
+nothing. If it is interrupted, call it again.
+
+The first time it makes the folder's key and asks for a new passphrase, twice.
+**Without the passphrase nobody can read the folder, you neither.** Keep a
+copy that needs neither this computer nor a drive: :ref:`passphrase-place`.
+
+``--delete-readable``
+   The second step: ask for the passphrase, compare everything once more, and
+   delete the readable files. If one differs, nothing is deleted. Of a link only
+   the link is deleted, and the file that stays readable is named. What an
+   interrupted ``source put`` left unfinished is deleted too.
+
+``--source DIR``
+   As for ``seal``.
+
+``--json``
+   Print JSON. The passphrase is then asked for only in a window.
+
+Backups, snapshots and the free space of the disk can still have the old
+contents. Only a credential that you change is surely safe.
+
+Drives need not be sealed again because of this.
+
+JSON: ``created``, true if the folder's key was made now; ``encrypted`` and
+``deleted``, what was done; ``readable``, the readable files that are still
+there; ``remaining``, the files to which deleted links pointed.
+
+boundvault source put
+---------------------
+
+::
+
+   boundvault source put [--replace] [--source DIR] [--json] BUNDLE NAME [FILE]
+
+Stores FILE, or standard input, as the secret NAME of a bundle. In an encrypted
+source folder it is encrypted, and that needs no passphrase. In another one it
+is stored readable, and the command says so.
+
+``BUNDLE``
+   The name of the bundle.
+
+``NAME``
+   The name of the secret: what ``source`` says in the bundle's
+   ``bundle.toml``. That item you write yourself, before or after.
+
+``FILE``
+   What to store. It stays where it is. Default: standard input.
+
+``--replace``
+   Replace the secret if there is one. Otherwise that is refused, with
+   ``exists``.
+
+``--source DIR``
+   As for ``seal``.
+
+``--json``
+   Print JSON.
+
+JSON: ``stored``, the file; ``encrypted``; ``replaced``; ``used``, whether an
+item of the bundle uses it already.
+
+boundvault source new-key
+-------------------------
+
+::
+
+   boundvault source new-key [--source DIR] [--json] NAME BUNDLE
+
+Makes an unlocking key, puts it into a bundle and shows its public half. The
+private half is encrypted at once and never readable on the disk, so the source
+folder must be encrypted. Seal the drives that are to bring it afterwards.
+
+``NAME``
+   The name of the key. Computers register their files with it.
+
+``BUNDLE``
+   The bundle that brings it. If there is none of that name it is made; then list
+   it for a computer in ``hosts/`` and for the drives.
+
+``--source DIR``
+   As for ``seal``.
+
+``--json``
+   Print JSON.
+
+JSON: ``name``; ``bundle``; ``recipient``, the public half; ``stored``, the
+encrypted private half; ``created``, whether the bundle is new.
+
+boundvault inspect
+------------------
+
+::
+
+   boundvault inspect [--signers FILE] [--json] MOUNTPOINT
+
+Verifies a drive and lists by name what this computer could open. It
+publishes and writes nothing, so it is the way to try a drive.
+
+``--signers FILE``
+   Trust the keys in this file instead of
+   ``~/.config/boundvault/allowed_signers``.
+
+``--json``
+   Print JSON.
+
+The exit status tells whether this computer can open what is for it.
+
+JSON: ``drive`` with ``id``, ``serial`` and ``fs_uuid``; ``signer``,
+``sequence`` and ``sealed``; ``bundles``, each with ``name``, ``state``,
+``problem``, ``items`` (texts for people) and ``files`` (where it would put
+files; also empty when the bundle cannot be opened, so look at ``state``
+first); ``actions``, each with ``name``, ``registered`` and ``error``.
+
+``locked`` lists the locked files of this computer whose unlocking key the drive
+brings: ``name``, ``dest``, ``state`` (``ok`` or ``unusable``) and ``problem``. If a
+name is missing there, the drive does not bring its key, provided that every
+bundle for this computer is ``ok``.
+
+.. _bundle-states:
+
+``state`` is ``ok``, ``unusable`` (``problem`` says why), ``other-computer``,
+or, once published, ``partly``.
+
+boundvault start
+----------------
+
+::
+
+   boundvault start [--wait] [--timeout SECONDS] [--json] MOUNTPOINT
+   boundvault /MOUNTPOINT
+
+Starts the service of a drive and returns. The short form does the same and is
+what udevmon runs; the path must be absolute. A drive that is not sealed is
+ignored without a message.
+
+If the drive is served already, its service looks at the drive and the
+configuration again. If neither changed, everything stays as it is: no program
+runs, and ``--wait`` shows the results of the earlier run. If only an encrypted
+file of ``boundvault locked`` changed, that published file is exchanged and nothing
+else happens. If the drive or the configuration
+changed, everything is withdrawn and published anew, and the programs get the
+reason ``resealed``, also when you run ``start`` by hand.
+
+``--wait``
+   Return only when everything is published and the ``arrived`` programs have
+   run, and show the result. A drive that is not sealed is then an error
+   (status 3).
+
+``--timeout SECONDS``
+   How long ``--wait`` waits. Default: 180.
+
+``--json``
+   Print JSON. Needs ``--wait``.
+
+JSON: ``id``, ``mountpoint``, ``signer``, ``sequence``; ``bundles`` as in
+``inspect``, without ``files``; ``actions``, each with ``name``,
+``registered``, ``status`` (the program's exit status, null if none ran or it
+did not finish) and ``error``; ``hooks``, each with ``program``, ``status`` and
+``error``; ``locked`` as in ``inspect``; ``kept`` as in ``status``; ``target``, whether systemd knows
+``boundvault.target``.
+
+boundvault serve
+----------------
+
+::
+
+   boundvault serve [--notify] [--drive KEY] MOUNTPOINT
+
+Does the work itself and stays in the foreground until the drive goes. This is
+what the service of ``start`` runs. By hand it is useful to watch what
+happens; Ctrl-C withdraws everything.
+
+``--notify``
+   Show problems as desktop notifications too, not only on standard error.
+
+``--drive KEY``
+   Refuse any other drive. systemd uses it; KEY is an internal name.
+
+boundvault status
+-----------------
+
+::
+
+   boundvault status [--json]
+
+Shows by name what is published and by which drive, who signed it and its sequence
+number. ``SEALED AGAIN`` means that the drive has a newer seal than the one in use.
+
+It also shows the drives that are in and not in use, why, and what to do. Drives without
+anything of boundvault are among them if they can be unplugged. For this it reads the
+headers of the drives, and nothing else on them.
+
+``LEFT BEHIND`` means that
+a service ended without withdrawing everything: run ``boundvault cleanup``. In
+JSON such a drive is listed too, with ``running`` false. Its ``id`` and
+``mountpoint`` are null if they are not known any more.
+
+``--json``
+   Print JSON.
+
+JSON: ``target`` as in ``start``; ``configuration``, what is wrong with
+``config.toml``, empty if nothing is; ``ssh_keys_problem``, why it is not known which SSH
+keys boundvault added, empty if it is; ``others`` and ``drives``.
+
+``others`` are the drives that are in and not in use, null if they cannot be listed. Each
+has ``id`` (null if it has none), ``mountpoint``, ``problem`` and ``advice`` (texts for
+people) and ``state``: ``not-sealed``, ``not-trusted``, ``failed`` (such as a seal that was
+interrupted, or a drive that does not answer within 5 seconds) or ``not-started`` (it is
+trusted, but no service runs for it).
+
+``drives`` are those in use, and those that left something behind. A drive whose host key is
+missing, or that has nothing for this computer, is in use too. Each has ``id``,
+``mountpoint``, ``running`` (its service runs), ``ready`` (everything was
+published and the programs ran), ``signer``, ``sequence``, ``sealed_again`` (whether
+the drive has another seal now, null if that cannot be told), ``problem`` (why the host key
+is missing, else empty), ``bundles``, ``actions`` and ``locked`` as in
+``start``, and what it has published: ``files``, ``variables`` and
+``ssh_keys`` (public halves). ``kept`` lists what it would publish if another
+drive did not have it: ``type`` (``file`` or ``env``), ``name``, ``drive`` (who
+has it, null if that drive has gone) and ``differs`` (whether the contents
+differ, null if that cannot be told).
+
+boundvault cleanup
+------------------
+
+::
+
+   boundvault cleanup [--drive KEY]
+
+Stops the services of all drives and withdraws everything. The
+``withdrawing`` programs run first. The drives stay mounted; to publish one
+again run ``boundvault MOUNTPOINT``. It works with a broken configuration too.
+Status 1 means that something could not be withdrawn; it is tried again by the
+next service or cleanup.
+
+``--drive KEY``
+   Only what an ended service of this drive left. systemd uses it.
+
+boundvault action add
+---------------------
+
+::
+
+   boundvault action add NAME < TABLE
+
+Registers what the action NAME runs on this computer, or replaces it. TABLE is
+JSON on standard input:
+
+.. code-block:: json
+
+   {"arrived": ["/usr/local/bin/my-sync", "up", "{mountpoint}"],
+    "withdrawing": ["/usr/local/bin/my-sync", "down", "{reason}"],
+    "timeout": 120}
+
+``arrived`` or ``withdrawing`` may be left out, but not both. Programs need an
+absolute path. ``timeout`` is in seconds for each program, 1 to 3600, and 120
+if left out. :doc:`integration` has the placeholders and what a program must
+accept.
+
+``NAME``
+   The action, as drives name it.
+
+boundvault action list
+----------------------
+
+::
+
+   boundvault action list [--json]
+
+Shows the registered actions, and what is wrong with one that cannot be used.
+
+``--json``
+   Print a JSON list, each entry with ``name``, ``problem``, and
+   ``arrived``, ``withdrawing`` and ``timeout`` where they are set.
+
+boundvault action remove
+------------------------
+
+::
+
+   boundvault action remove NAME
+
+Forgets an action. It is no error if there is none.
+
+``NAME``
+   The action, as drives name it.
+
+boundvault locked add
+---------------------
+
+::
+
+   boundvault locked add [--replace] [--json] NAME < TABLE
+
+Registers a file that stays encrypted on this computer. While a drive is in that
+brings its unlocking key, the file can be read below
+``$XDG_RUNTIME_DIR/boundvault/``. See :ref:`locked-files`. TABLE is JSON on
+standard input:
+
+.. code-block:: json
+
+   {"key": "keepass",
+    "recipient": "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+    "file": "~/.config/kp-sync/database.key.age",
+    "dest": "kp-sync/database.key"}
+
+The same table again changes nothing and is no error. A different one is refused
+with ``exists``.
+
+``NAME``
+   How this computer calls the file.
+
+``--replace``
+   Replace a different registration.
+
+``--json``
+   Print JSON.
+
+JSON: ``name``; ``changed``, false if it was registered so already.
+
+boundvault locked list
+----------------------
+
+::
+
+   boundvault locked list [--json]
+
+Shows the registered files.
+
+``--json``
+   Print a JSON list.
+
+JSON: for each ``name``, ``key``, ``recipient``, ``dest``; ``file``, the
+encrypted file, and ``exists``, whether it is there; ``previous``, whether there
+is a ``FILE.previous`` beside it; ``path``, where the readable file appears, empty if
+there is no runtime folder; ``problem``, empty if the registration is right.
+
+boundvault locked remove
+------------------------
+
+::
+
+   boundvault locked remove NAME
+
+Forgets a registration. The encrypted file stays. It is no error if there is
+none.
+
+``NAME``
+   How this computer calls the file.
+
+boundvault locked write
+-----------------------
+
+::
+
+   boundvault locked write [--replace] [--json] NAME [FILE]
+
+Encrypts FILE, or standard input, as the registered file. It needs no drive and no
+passphrase, and never writes the contents in readable form.
+
+``NAME``
+   How this computer calls the file.
+
+``FILE``
+   What to encrypt. It stays where it is. Default: standard input.
+
+``--replace``
+   Replace the encrypted file. The one before is kept beside it as
+   ``FILE.previous``. While there is such a file, another replacement is refused with
+   ``exists``: it may be the only key to something. Without this option an
+   encrypted file that is there is refused with ``exists`` too.
+
+``--json``
+   Print JSON.
+
+If a drive with the key is in, run ``boundvault MOUNTPOINT`` afterwards, for each
+such drive: the published file is then exchanged.
+
+To take back what you have just written, delete the encrypted file yourself. If the
+content was changed because the old one leaked, delete ``FILE.previous`` as well.
+
+JSON: ``name``; ``file``, the encrypted file; ``replaced``; ``previous``, where the
+one before is, empty if there was none.
+
+boundvault locked check
+-----------------------
+
+::
+
+   boundvault locked check [--against FILE] [--json] NAME MOUNTPOINT
+
+Says whether the encrypted file opens with this drive, as when the drive arrives.
+Nothing is published, and no contents are shown. Do this with every drive
+before you delete the readable original.
+
+``NAME``
+   How this computer calls the file.
+
+``--against FILE``
+   Also compare with FILE, or with standard input: ``-``. If they are not the same
+   the answer is ``different``.
+
+``--json``
+   Print JSON.
+
+If a bundle for this computer cannot be opened, the answer may be
+``incomplete``: the key could be in it.
+
+JSON: ``name``; ``compared``, whether it was compared too.
+
+boundvault udevmon
+------------------
+
+::
+
+   boundvault udevmon install|remove [--dry-run] [--config FILE]
+
+``install`` has udevmon run boundvault for every drive that is mounted, and
+installs ``boundvault.target``, which other services use to stop in the right
+order. ``remove`` takes both away. boundvault changes udevmon's configuration
+only through udevmon's own commands, in a file of its own.
+
+``--dry-run``
+   Show the change, make none.
+
+``--config FILE``
+   udevmon's configuration file, if it is not the usual one.
+
+boundvault version
+------------------
+
+::
+
+   boundvault version [--json]
+
+Shows the version and a list of feature names. Programs should test for a
+feature, not compare versions.
+
+``--json``
+   Print JSON with ``version`` and ``features``.

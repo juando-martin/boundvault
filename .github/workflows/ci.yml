@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Programs that the tests run
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age openssh-client groff
+      - name: Install
+        run: python -m pip install -e '.[docs]'
+      - name: Tests, and the manual without warnings
+        run: python tests/run.py

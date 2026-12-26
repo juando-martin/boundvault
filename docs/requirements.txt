@@ -1,0 +1,2 @@
+# Only for the manual; keep it in step with the docs extra in pyproject.toml.
+sphinx>=8,<10

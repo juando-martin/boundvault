@@ -1,0 +1,339 @@
+.\" Written by tools/man.py from docs/. Do not edit.
+.TH BOUNDVAULT 5 "" "boundvault 0.1.0.dev0" "boundvault"
+.nh
+.ds AD l
+.ad l
+.SH NAME
+boundvault \- configuration and files of boundvault
+.SH DESCRIPTION
+.PP
+Everything is a text file. Unknown keys and wrong values are errors, so a typing mistake is noticed. Paths in settings must be absolute or start with \fB\(ti/\fR.
+.TP
+\fB\(ti/.config/boundvault/config.toml\fR
+Settings of this computer (optional).
+.TP
+\fB\(ti/.config/boundvault/allowed_signers\fR
+The signing keys that this computer trusts.
+.TP
+\fB\(ti/.config/boundvault/actions.d/NAME.toml\fR
+One registered action. Written by \fBboundvault action add\fR.
+.TP
+\fB\(ti/.config/boundvault/locked.d/NAME.toml\fR
+A file that a drive unlocks.
+.TP
+\fB\(ti/boundvault\-source/\fR
+The source folder, only where drives are sealed. You choose the place.
+.PP
+If \fBXDG_CONFIG_HOME\fR is set, it is used in place of \fB\(ti/.config\fR, and \fBXDG_STATE_HOME\fR in place of \fB\(ti/.local/state\fR.
+.SH config.toml
+.PP
+Other users must not be able to write to it. A complete example:
+.PP
+.RS 4
+.nf
+[host]
+recipients = ["age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"]
+identity = ["keyring", "file"]
+wait = 30
+
+[source.keyring]
+type = "secretservice"
+attributes = { application = "boundvault", host = "{hostname}" }
+
+[source.file]
+type = "file"
+path = "\(ti/.config/boundvault/host.key"
+
+[seal]
+source = "\(ti/boundvault\-source"
+key = "\(ti/.config/boundvault/boundvault_sign"
+
+[[hook]]
+when = "arrived"
+run = ["my\-program", "{drive_id}", "{mountpoint}"]
+timeout = 120
+drives = ["1111222233334444:AB12\-CD34"]
+.fi
+.RE
+.SS [host]: opening drives
+.TP
+\fBrecipients\fR (default: none)
+This computer\(aqs own public keys (\fBage1...\fR). They tell which bundles are for it, before any key is asked for.
+.TP
+\fBidentity\fR (default: none)
+Names of the \fB[source.NAME]\fR tables to try for the host key, in this order. The first that has it is used.
+.TP
+\fBwait\fR (default: 30)
+Seconds, 0 to 600, to wait at login for the desktop, its keyring and its SSH agent.
+.SS [source.NAME]: where the host key is
+.PP
+NAME is yours to choose. \fBtype\fR decides the other keys:
+.TP
+\fBtype = "file"\fR
+\fBpath\fR is a file made by \fBage\-keygen\fR. It must be yours and have mode 600.
+.TP
+\fBtype = "secretservice"\fR
+The desktop keyring. \fBattributes\fR are the texts under which the key is stored; \fB{hostname}\fR becomes this computer\(aqs name. boundvault never makes the keyring ask for its password: while it is locked, it looks again later. To store a key with the attributes of the example:
+.RS
+.PP
+.RS 4
+.nf
+secret\-tool store \-\-label="boundvault host key" \e
+    application boundvault host "$(hostname)" < host.key
+.fi
+.RE
+.RE
+.SS [seal]: sealing drives
+.TP
+\fBsource\fR
+The source folder. The option \fB\-\-source\fR replaces it.
+.TP
+\fBkey\fR
+The SSH signing key, with its public half beside it in a \fB.pub\fR file. The option \fB\-\-key\fR replaces it. Best not in \fB\(ti/.ssh\fR, where the desktop\(aqs agent may take it over (the page "Troubleshooting" of the manual).
+.SS [[hook]]: programs that run for drives
+.PP
+A hook runs for every trusted drive, whatever actions it names. There can be several; they run in the file\(aqs order, before the actions.
+.TP
+\fBwhen\fR (required)
+\fB"arrived"\fR or \fB"withdrawing"\fR.
+.TP
+\fBrun\fR (required)
+The program and its arguments, as a list. No shell is used. The placeholders are in the page "For other programs" of the manual.
+.TP
+\fBtimeout\fR (default: 120)
+Seconds, 1 to 3600, before it is stopped.
+.TP
+\fBdrives\fR (default: all)
+Only for these drives, each as \fBSERIAL:FS_UUID\fR.
+.SH allowed_signers
+.PP
+One line for each trusted key, in OpenSSH\(aqs format. Other users must not be able to write to it:
+.PP
+.RS 4
+.nf
+desktop namespaces="boundvault" ssh\-ed25519 AAAAC3Nza...
+.fi
+.RE
+.PP
+The first word is a name of your choice, which \fBinspect\fR shows. Each key must have exactly one name. Delete a line to stop trusting a key: what its drives have published here is then withdrawn within some seconds.
+.SH ACTIONS
+.PP
+\fBactions.d/NAME.toml\fR says what the action NAME runs on this computer. Register it with \fBboundvault action add\fR (\fBboundvault\fR(1)), or write it by hand:
+.PP
+.RS 4
+.nf
+arrived = ["/usr/local/bin/my\-sync", "up", "{mountpoint}"]
+withdrawing = ["/usr/local/bin/my\-sync", "down", "{reason}"]
+timeout = 120
+.fi
+.RE
+.PP
+\fBarrived\fR or \fBwithdrawing\fR may be left out, but not both. The program must be an absolute path. A wrong file spoils only its own action.
+.SH THE SOURCE FOLDER
+.PP
+It has the credentials, so it must be yours alone (mode 700). They are readable until you encrypt them with \fBboundvault source encrypt\fR; see "The source folder encrypted". Keep the folder on an encrypted disk.
+.PP
+.RS 4
+.nf
+hosts/laptop.toml             a computer, and the bundles that it may open
+drives/daily.toml             a drive, and what it carries
+bundles/cloud/bundle.toml     what is in the bundle "cloud"
+bundles/cloud/rclone.conf     a file of that bundle
+.fi
+.RE
+.PP
+Names of computers, drives, bundles and actions have 1 to 32 small letters, digits and hyphens, with no hyphen at either end. The names of bundles and actions can be read by anyone who holds the drive.
+.PP
+\fBhosts/NAME.toml\fR
+.PP
+.RS 4
+.nf
+recipients = ["age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"]
+bundles = ["cloud"]
+.fi
+.RE
+.PP
+\fBdrives/NAME.toml\fR, which \fBboundvault source apply\fR writes for you:
+.PP
+.RS 4
+.nf
+bundles = ["cloud"]
+actions = ["kp\-sync"]
+
+[drive]
+serial = "1111222233334444"
+fs_uuid = "AB12\-CD34"
+.fi
+.RE
+.PP
+\fBactions\fR is optional. \fBbundles\fR may be empty: the drive is then sealed only so that computers recognise it.
+.PP
+\fBbundles/NAME/bundle.toml\fR has one \fB[[item]]\fR for each thing to publish:
+.PP
+.RS 4
+.nf
+[[item]]
+type = "file"
+source = "rclone.conf"
+dest = "kp\-sync/rclone.conf"
+
+[[item]]
+type = "file"
+source = "restic\-password"
+dest = "backup/restic\-password"
+env = "RESTIC_PASSWORD_FILE"
+
+[[item]]
+type = "env"
+name = "API_TOKEN"
+source = "token"
+
+[[item]]
+type = "ssh\-agent"
+source = "id_backup"
+.fi
+.RE
+.TP
+\fBsource\fR (for: all)
+A file beside \fBbundle.toml\fR. It may be a link to a file elsewhere.
+.TP
+\fBdest\fR (for: \fBfile\fR)
+The path below \fB$XDG_RUNTIME_DIR/boundvault/\fR, up to 4 levels. Let the first say for whom it is.
+.TP
+\fBenv\fR (for: \fBfile\fR)
+Optional: a variable that is set to the file\(aqs full path.
+.TP
+\fBname\fR (for: \fBenv\fR)
+The variable. Its value is the text in \fBsource\fR, on one line.
+.PP
+An SSH key must have no passphrase. Every file in the folder must be used by an item.
+.PP
+Limits: 16 bundles and 16 actions for each drive, 64 items and nearly 4 MiB for each bundle.
+.SH THE SOURCE FOLDER ENCRYPTED
+.PP
+.RS 4
+.nf
+source.key                       the folder\(aqs key, encrypted with your passphrase
+source.pub                       its public half, to add secrets with
+bundles/cloud/bundle.toml        readable, as before
+bundles/cloud/rclone.conf.age    a secret
+.fi
+.RE
+.PP
+To change to it, in three steps:
+.PP
+.RS 4
+.nf
+boundvault source encrypt                     # asks for a new passphrase
+boundvault seal MOUNTPOINT                    # see that sealing works with it
+boundvault source encrypt \-\-delete\-readable
+.fi
+.RE
+.PP
+\fBsource\fR in \fBbundle.toml\fR stays \fB"rclone.conf"\fR, without \fB.age\fR. Names of computers, drives, bundles and files stay readable. To add or change a secret use \fBboundvault source put\fR, which needs no passphrase.
+.PP
+You need the passphrase to seal. If the signing key has the same one, you type it once. Choose a good one: whoever has a copy of the folder can try passphrases.
+.SS Where to keep the passphrase
+.PP
+Paper in a safe place is always right. A password manager is right too, if both are true:
+.IP \(bu 3
+Its database opens \fBwithout\fR this passphrase, and without a drive that only this source folder can seal. Otherwise the two lock each other in: with the last such drive lost, neither can be opened.
+.IP \(bu 3
+There is a copy of the database, and of everything that opens it (a key file, say), \fBsomewhere else\fR. Otherwise the disk of this computer takes all of it along.
+.PP
+The same goes for everything that opens the database: a passphrase or a key that is needed for that must not be only in the database.
+.PP
+If the passphrase is in the database, whoever opens the database can also open a copy of the source folder.
+.PP
+Only \fBage\fR is needed to read a secret by hand:
+.PP
+.RS 4
+.nf
+age \-d source.key | age \-d \-i \- bundles/cloud/rclone.conf.age
+.fi
+.RE
+.PP
+An older boundvault does not know the encrypted files and refuses to seal from such a folder.
+.SH FILES THAT A DRIVE UNLOCKS
+.PP
+A file can stay on this computer, encrypted, and be readable only while a drive is in. The drive brings the key, not the file. Whoever has only the disk or only the drive cannot read it; whoever has both can.
+.PP
+Where the drives are sealed, make the key, list the new bundle for the computer and for the drives, and seal them:
+.PP
+.RS 4
+.nf
+boundvault source new\-key keepass unlock
+.fi
+.RE
+.PP
+It is an item of its bundle:
+.PP
+.RS 4
+.nf
+[[item]]
+type = "unlock\-key"
+name = "keepass"
+source = "keepass.key"
+recipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+.fi
+.RE
+.PP
+On the computer that has the file, \fBboundvault locked add NAME\fR writes \fB\(ti/.config/boundvault/locked.d/NAME.toml\fR:
+.PP
+.RS 4
+.nf
+key = "keepass"
+recipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
+file = "\(ti/.config/kp\-sync/database.key.age"
+dest = "kp\-sync/database.key"
+.fi
+.RE
+.PP
+\fBfile\fR is an age file of at most 1 MiB, for \fBrecipient\fR. It is opened when a drive brings the key \fBkey\fR, and appears at \fBdest\fR before any program runs. If it is missing, damaged or for another key, that is reported and everything else goes on. A drive that does not bring the key is no error.
+.PP
+A computer with an older boundvault skips the key and says so. Install the new version there first.
+.PP
+Encrypt the file and try it, with each of your drives:
+.PP
+.RS 4
+.nf
+boundvault locked write database \(ti/database.key
+boundvault locked check database \-\-against \(ti/database.key MOUNTPOINT
+.fi
+.RE
+.PP
+\fBThe encrypted file is worth nothing without the key.\fR Keep a copy of the file that opens without a drive and without this computer, before you delete the readable one.
+.SH FILES THAT BOUNDVAULT KEEPS ITSELF
+.PP
+None of them holds a secret, except what is published. There is nothing to edit here.
+.TP
+\fB$XDG_RUNTIME_DIR/boundvault/\fR
+What is published, and \fBenv\fR with the variables. In memory: gone after a restart.
+.TP
+\fB.../state/shared.json\fR
+Which drive published what, and how to undo it.
+.TP
+\fB.../locks/\fR
+So that two services do not work on the same drive.
+.TP
+\fB\(ti/.local/state/boundvault/keys.json\fR
+The SSH keys (public halves) that boundvault added to an agent.
+.TP
+\fB\(ti/.local/state/boundvault/sequences.json\fR
+The number of the last seal of each drive.
+.TP
+\fB\(ti/.local/state/boundvault/sealed.json\fR
+What was last sealed, with digests of the contents, so that \fBsource show\fR can tell which drive must be sealed again.
+.TP
+\fB\(ti/.config/systemd/user/boundvault.target\fR
+Installed by \fBboundvault udevmon install\fR.
+.SH SEE ALSO
+.BR boundvault (1),
+.BR age (1),
+.BR ssh\-keygen (1),
+.BR udevmon (1)
+.PP
+The rest of the manual, with a first start, security, troubleshooting and what other
+programs need, is in the folder
+.I docs
+of the source.

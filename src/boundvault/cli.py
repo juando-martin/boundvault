@@ -1,0 +1,791 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The boundvault command."""
+import argparse
+import contextlib
+import io
+import json
+import os
+import re
+import resource
+import shlex
+import shutil
+import sys
+
+from . import (CannotSeal, Incomplete, KeyNotAvailable, NotSealed, Refused, __version__, actions,
+               child, config, drive, editing, encrypting, files, idle, keys, launching, locked, notices,
+               opening, reporting, rules, sealing, serving, signing, source, state, target,
+               watching)
+
+
+def _counted(number, word):
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _seal_paths(args, settings):
+    """The source folder and the signing key, "" if there is none."""
+    paths = args.source or settings.seal_source, args.key or settings.seal_key
+    return [path and os.path.abspath(path) for path in paths]
+
+
+def _seal(args, settings):
+    root, key = _seal_paths(args, settings)
+    if not root:
+        raise CannotSeal("no source folder: use --source or set [seal] source")
+    with drive.held(args.mountpoint) as (top, identity):
+        plan, passphrase = source.plan(root, identity), None
+        if not args.json:
+            _show_plan(args, plan)
+        new = None
+        if not args.dry_run:
+            if not key:
+                raise CannotSeal("no signing key: use --key or set [seal] key")
+            trusted = b""                   # a computer that only seals needs no such file
+            if os.path.lexists(settings.signers):
+                trusted = signing.private_file(settings.signers, "trusted signers",
+                                               others_may_read=True)
+            if plan.locked:
+                signing.own_signers(key)    # what is missing is said before asking
+                passphrase = encrypting.ask(root, f"to seal drive {plan.drive_name}",
+                                            not args.json)
+                plan = source.plan(root, identity, encrypting.unlock(root, passphrase))
+            new = sealing.seal(top, plan, key, settings.state, terminal=not args.json,
+                               trusted=trusted, passphrase=passphrase)
+    in_use = serving.in_use(settings.state, identity) if new else False
+    if args.json:
+        reporting.show({
+            "result": "ok", "error": "", "dry_run": args.dry_run, "in_use": in_use,
+            "contents_checked": not plan.locked,
+            "drive": {**_drive(identity), "name": plan.drive_name},
+            "bundles": [{"name": b.name, "hosts": list(b.hosts),
+                         "items": [i.describe() for i in b.content.items]} for b in plan.bundles],
+            "actions": list(plan.actions), "sequence": new.sequence if new else None,
+            "sealed": f"{new.sealed:%Y-%m-%dT%H:%M:%SZ}" if new else None})
+    elif new:
+        print(f"sealed and read back: {_counted(len(new.bundles), 'bundle')}, "
+              f"sequence {new.sequence}")
+        if in_use:
+            print("this computer still uses what it had before. To use the new contents: "
+                  f"boundvault {shlex.quote(os.path.abspath(args.mountpoint))}")
+        elif in_use is None:
+            print("whether this computer uses what the drive had before is not known: "
+                  "see 'boundvault status'")
+    else:
+        print("dry run: nothing was written" + (
+            "\nnot checked: contents of encrypted files, which need the passphrase"
+            if plan.locked else ""))
+    return 0
+
+
+def _show_plan(args, plan):
+    identity = plan.identity
+    print(f"drive {plan.drive_name} (serial {identity.serial or 'none'}, "
+          f"file system {identity.fs_uuid})")
+    if not identity.serial:
+        print("  note: the drive reports no serial number, so only its file system "
+              "UUID ties it to this seal")
+    elif rules.is_stand_in(identity.serial):
+        print("  note: that serial is made up from the drive's model, so other drives of "
+              "the same\n  model have it too: only its file system UUID ties it to this seal")
+    for planned in plan.bundles:
+        print(f"  bundle {planned.name} for {', '.join(planned.hosts)}")
+        for item in planned.content.items:
+            print(f"    {item.describe()}")
+    for name in plan.actions:
+        print(f"  action {name}")
+    if not plan.bundles:
+        print("  no bundles: sealed only to be recognised")
+    if (plan.bundles or plan.actions) and not args.dry_run:
+        print("  note: names of bundles and actions can be read by anyone who holds the drive")
+
+
+def _source(args, settings):
+    root, key = _seal_paths(args, settings)
+    if args.what == "show":
+        found = editing.show(root, key, settings.state, args.drive, settings.recipients)
+    elif args.what in ("encrypt", "put", "new-key"):
+        if not root:
+            raise CannotSeal("no source folder: use --source or set [seal] source")
+        return {"encrypt": _encrypt, "put": _put, "new-key": _new_key}[args.what](
+            args, root, settings)
+    else:
+        found = editing.apply(root, key, settings.state, _json_input(), args.dry_run)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", **found})
+        return 0
+    if args.what == "show":
+        print(f"source folder {root}" if root else "this computer does not seal")
+        if root and found["problem"]:
+            print(f"  cannot seal: {found['problem']}")
+        for host in found["hosts"]:
+            print(f"  host {host['name']}{' (this computer)' if host['self'] else ''}: "
+                  f"{', '.join(host['bundles']) or 'no bundles'}")
+        for bundle in found["bundles"]:
+            print(f"  bundle {bundle['name']}: " + (bundle["problem"] or (
+                f"for {', '.join(bundle['hosts'])}" if bundle["hosts"] else "for no host")))
+        if found["drive"] and not found["drive"]["name"]:
+            print("  the drive mounted there is not listed")
+        for path in found["readable"]:
+            print(f"  readable, although the folder is encrypted: {path}")
+    for change in found.get("changes", ()):
+        print(change["text"])
+    for one in found["drives"]:
+        _show_drive(one)
+    if args.what == "apply":
+        print("dry run: nothing was written" if args.dry_run else
+              f"seal again: {', '.join(found['seal_again'])}" if found["seal_again"] else "done")
+    return 0
+
+
+def _encrypt(args, root, settings):
+    found = encrypting.encrypt(root, settings.state, not args.json, args.delete_readable)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", **found})
+        return 0
+    if found["created"]:
+        print("the source folder has a key now. Without its passphrase nothing in the folder can "
+              "be read:\nkeep a copy of it that needs neither this computer nor a drive")
+    for word in ("encrypted", "deleted"):
+        for path in found[word]:
+            print(f"{word} {path}")
+    if found["readable"]:
+        print("the readable files are still there. Delete them with "
+              "'boundvault source encrypt --delete-readable'")
+    for path in found["remaining"]:
+        print(f"only the link was deleted, this file is still readable: {path}")
+    if found["deleted"]:
+        print("backups, snapshots and free space of the disk can still have the old contents")
+    if not found["encrypted"] and not found["deleted"]:
+        print("nothing to do")
+    return 0
+
+
+def _content(path, limit):
+    """What FILE has, or standard input. One byte more than `limit` is too much."""
+    if path in (None, "-"):
+        if sys.stdin.isatty():
+            raise Refused("give a FILE, or the content on standard input")
+        return sys.stdin.buffer.read(limit + 1)
+    try:
+        return files.read_regular(path, limit)
+    except FileNotFoundError:
+        raise Refused(f"there is no {path}") from None
+
+
+def _put(args, root, settings):
+    data = _content(args.file, source.MAX_PAYLOAD)
+    found = encrypting.put(root, settings.state, args.bundle, args.name, data, args.replace)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", **found})
+        return 0
+    print(f"stored {found['stored']}" + ("" if found["encrypted"] else
+                                         ", readable: this source folder is not encrypted"))
+    if not found["used"]:
+        print(f"no item of bundle {args.bundle} uses it yet: add one to its bundle.toml")
+    if args.file not in (None, "-"):
+        print(f"{args.file} is still there")
+    return 0
+
+
+def _new_key(args, root, settings):
+    found = encrypting.new_key(root, settings.state, args.name, args.bundle)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", **found})
+        return 0
+    print(f"unlocking key {args.name} is in bundle {args.bundle}"
+          + (", which is new: give it to a computer in hosts/, and to the drives"
+             if found["created"] else "")
+          + f"\nits public half: {found['recipient']}\nseal the drives that are to bring it")
+    return 0
+
+
+def _show_drive(found):
+    print(f"  drive {found['name']}: " + (found["problem"] or {
+        True: f"must be sealed ({', '.join(found['reasons'])})", False: "sealed as it is here",
+        None: "not known whether it must be sealed"}[found["seal_needed"]]))
+    for when in ("now", "after"):
+        if found[when]:
+            names = [f"action {a}" for a in found[when]["actions"]] + [
+                f"bundle {b['name']} for " + ", ".join(b["hosts"] + (
+                    [_counted(b["other_keys"], "unknown key")] if b["other_keys"] else []))
+                for b in found[when]["bundles"]]
+            print(f"    {when}: {'; '.join(names) or 'nothing'}")
+
+
+def _json_input():
+    try:
+        return json.loads(sys.stdin.buffer.read(rules.MAX_HEADER))
+    except (ValueError, RecursionError):
+        raise Refused("standard input is not JSON") from None
+
+
+def _open_drive(mountpoint, settings, signers=None):
+    """(its identity, the drive with its bundles opened, why the host key is missing)."""
+    signers = signing.private_file(signers or settings.signers, "trusted signers",
+                                   others_may_read=True)
+    identity = drive.identity(mountpoint)
+    opened = opening.load(mountpoint, signers, identity, settings.recipients)
+    try:
+        opening.decrypt(opened, lambda: keys.host_key(settings))
+        return identity, opened, ""
+    except Refused as exc:
+        for found in opened.bundles:
+            if found.addressed and not found.problem:
+                found.problem = "key not available"
+        return identity, opened, str(exc)
+
+
+def _contents(opened):
+    return {f.entry.name: f.content for f in opened.bundles if f.content}
+
+
+def _inspect(args, settings):
+    identity, opened, failure = _open_drive(args.mountpoint, settings, args.signers)
+    bundles = opening.describe(opened)
+    for shown, found in zip(bundles, opened.bundles):
+        shown["files"] = [i.dest for i in found.content.items if i.type == "file"] \
+            if found.content else []
+    wanted = [{"name": n, "registered": n in settings.actions,
+               "error": settings.actions[n].problem if n in settings.actions else ""}
+              for n in opened.header.actions]
+    unlocked = [one.describe() for one in locked.unlock(settings.locked,
+                                                           _contents(opened))]
+    result = reporting.result(bundles, locked=unlocked)
+    if args.json:
+        reporting.show({"result": result, "error": failure, "drive": _drive(identity),
+                        "signer": opened.signer, "sequence": opened.header.sequence,
+                        "sealed": f"{opened.header.sealed:%Y-%m-%dT%H:%M:%SZ}",
+                        "bundles": bundles, "locked": unlocked, "actions": wanted})
+        return reporting.STATUS[result]
+    print(f"trusted: signed by {opened.signer}, sealed {opened.header.sealed:%Y-%m-%d %H:%M} UTC, "
+          f"sequence {opened.header.sequence}")
+    _show_bundles(bundles, "can be opened", failure)
+    _show_locked(unlocked, "can be opened")
+    for action in wanted:
+        print(f"  action {action['name']}: "
+              + (action["error"] or ("registered here" if action["registered"]
+                                     else "not registered here")))
+    return reporting.STATUS[result]
+
+
+def _drive(identity):
+    return {"id": str(identity), "serial": identity.serial, "fs_uuid": identity.fs_uuid}
+
+
+def _show_bundles(bundles, good, failure=""):
+    for found in bundles:
+        if found["state"] == "other-computer":
+            print(f"  bundle {found['name']}: not for this computer")
+        elif found["state"] == "ok":
+            print(f"  bundle {found['name']}: {good}")
+            for item in found["items"]:
+                print(f"    {item}")
+        elif found["state"] == "partly":
+            print(f"  bundle {found['name']}: published in part, {found['problem']}")
+        else:
+            print(f"  bundle {found['name']}: NOT usable, {found['problem']}"
+                  + (f" ({failure})" if failure and found["problem"] == "key not available" else ""))
+    if not bundles:
+        print("  no bundles")
+
+
+def _show_locked(unlocked, good):
+    for one in unlocked:
+        print(f"  locked file {one['name']}: " + (f"NOT usable, {one['problem']}" if one["problem"]
+                                                  else f"{good}, {one['dest']}"))
+
+
+def _show_kept(kept):
+    for one in kept:
+        print(f"  {'file' if one['type'] == 'file' else 'variable'} {one['name']}: not from here, "
+              + (f"drive {one['drive']}" if one["drive"] else "a drive that has gone")
+              + " has it already" + (", with OTHER contents" if one["differs"] else ""))
+
+
+def _serve(args, settings):
+    try:
+        os.close(drive.open_folder(args.mountpoint))
+    except NotSealed:
+        return 0                            # any drive may be offered (6.2)
+    notices.desktop = args.notify
+    return 0 if serving.Service(args.mountpoint, settings, args.drive).run() else 1
+
+
+def _launch(args, settings):
+    if not args.wait:
+        try:
+            launching.launch(args.mountpoint, settings)
+        except NotSealed:
+            pass                            # any drive may be offered (6.2)
+        return 0
+    record = launching.launch_and_wait(args.mountpoint, settings, args.timeout)
+    report = record["report"]
+    result = reporting.result(report["bundles"], report["actions"] + report["hooks"],
+                              report.get("locked", []))
+    if args.json:
+        reporting.show({"result": result, "error": "", "target": target.known(),
+                        "id": record["identity"],
+                        "mountpoint": record["mountpoint"],
+                        **{k: report[k] for k in ("signer", "sequence", "bundles", "actions",
+                                                  "hooks")}, "locked": report.get("locked", []),
+                        "kept": report.get("kept", [])})
+        return reporting.STATUS[result]
+    print(f"drive {record['identity']}: signed by {report['signer']}")
+    _show_bundles(report["bundles"], "published")
+    _show_locked(report.get("locked", []), "opened")
+    _show_kept(report.get("kept", []))
+    for action in report["actions"]:
+        print(f"  action {action['name']}: " + (action["error"] or (
+            "done" if action["status"] == 0 else "nothing to run at arrival"
+            if action["registered"] else "not registered here")))
+    for hook in report["hooks"]:
+        if hook["error"]:
+            print(f"  hook: {hook['error']}")
+    _warn_of_target()
+    return reporting.STATUS[result]
+
+
+def _action(args, settings):
+    if args.what == "list":
+        if args.json:
+            reporting.show([{"name": a.name, "problem": a.problem, **a.table()}
+                            for a in settings.actions.values()])
+        else:
+            for action in settings.actions.values():
+                print(f"{action.name}: {action.problem or 'registered'}")
+        return 0
+    if args.what == "remove":
+        found = actions.remove(settings.action_folder, args.name)
+        print(f"action {args.name} {'removed' if found else 'was not registered'}")
+        return 0
+    actions.add(settings.action_folder, args.name, _json_input())
+    print(f"action {args.name} registered")
+    return 0
+
+
+def _locked(args, settings):
+    folder = settings.locked_folder
+    if args.what == "list":
+        if args.json:
+            reporting.show([locked.describe(one) for one in settings.locked.values()])
+        else:
+            for one in settings.locked.values():
+                print(f"{one.name}: " + (one.problem or f"{one.path}, opened with key {one.key} "
+                                         f"as {one.dest}" + ("" if os.path.exists(one.path) else
+                                                             "; the encrypted file is missing")))
+        return 0
+    if args.what == "remove":
+        found = locked.remove(folder, args.name)
+        print(f"locked file {args.name} " + (
+            f"removed; {settings.locked[args.name].path or 'its encrypted file'} is still there"
+            if found else "was not registered"))
+        return 0
+    if args.what in ("write", "check"):
+        return (_locked_write if args.what == "write" else _locked_check)(args, settings)
+    changed = locked.add(folder, args.name, _json_input(), args.replace)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", "name": args.name, "changed": changed})
+    else:
+        print(f"locked file {args.name} " + ("registered" if changed else "was registered so"))
+    return 0
+
+
+def _locked_write(args, settings):
+    one = locked.find(settings.locked, args.name)
+    replaced = locked.write(one, settings.state, _content(args.file, locked.MAX_CONTENT),
+                            args.replace)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", "name": one.name, "file": one.path,
+                        "replaced": replaced,
+                        "previous": locked.previous(one.path) if replaced else ""})
+        return 0
+    print(f"encrypted as {one.path}")
+    if replaced:
+        print(f"the one before is {locked.previous(one.path)}. Delete it when the new one is in "
+              "use, above all if the old one leaked")
+    if args.file not in (None, "-"):
+        print(f"{args.file} is still there, readable. Before you delete it, try the encrypted one:"
+              f"\nboundvault locked check {one.name} --against {args.file} MOUNTPOINT")
+    return 0
+
+
+def _locked_check(args, settings):
+    one = locked.find(settings.locked, args.name)
+    locked.written(one)
+    expected = None if args.against is None else _content(args.against, locked.MAX_FILE)
+    _, opened, failure = _open_drive(args.mountpoint, settings)
+    contents = _contents(opened)
+    if one.key not in locked.brought(contents):
+        if failure:
+            raise KeyNotAvailable(failure)
+        bad = [f.entry.name for f in opened.bundles if f.addressed and f.problem]
+        if bad:
+            raise Incomplete(f"not known: bundle {', '.join(bad)} cannot be opened")
+    locked.check(one, contents, expected)
+    if args.json:
+        reporting.show({"result": "ok", "error": "", "name": one.name,
+                        "compared": expected is not None})
+    else:
+        print(f"locked file {one.name} opens with this drive"
+              + (", and has the same contents" if expected is not None else ""))
+    return 0
+
+
+def _version(args, _settings):
+    if args.json:
+        reporting.show({"version": __version__, "features": list(reporting.FEATURES)})
+    else:
+        print(f"boundvault {__version__}\nfeatures: {' '.join(reporting.FEATURES)}")
+    return 0
+
+
+def _udevmon(args, _settings):
+    install = args.what == "install"
+    done = [lambda: target.change(install, args.dry_run),
+            lambda: launching.udevmon_action(install, config=args.config, dry_run=args.dry_run)]
+    if not install and not shutil.which("udevmon"):
+        print("udevmon is not installed: its action, if there is one, stays")
+        done.pop()
+    if install:
+        launching.check_udevmon(args.config)
+    for step in done if install else reversed(done):    # never the action without the target
+        print(step())
+    return 0
+
+
+def _cleanup(args, settings):
+    if args.drive:
+        return 0 if serving.cleanup_drive(settings, args.drive) else 1
+    clean = serving.cleanup(settings)
+    print("nothing is published" if clean else "some things could not be withdrawn")
+    return 0 if clean else 1
+
+
+def _sealed_again(record):
+    """Whether the drive's header is another than the one in use, None if not known."""
+    return child.bounded(lambda: _has_other_header(record), None)
+
+
+def _has_other_header(record):
+    used = record.get("report", {}).get("header")
+    if not used or not serving.alive(record) or \
+            (watching.mount(record["mountpoint"]) or [])[:2] != record["mount"][:2]:
+        return None
+    try:
+        folder = drive.open_folder(record["mountpoint"])
+        try:
+            return serving.digest(drive.read_header(folder)) != used
+        finally:
+            os.close(folder)
+    except NotSealed:
+        return True
+    except (Refused, OSError):
+        return None
+
+
+def _published(settings):
+    """(every drive that has something to undo, as `status --json` shows it; why the SSH keys
+    are not known)."""
+    runtime = state.Runtime(settings.state)
+    with runtime.shared() as shared:
+        places, drives = shared.state["places"], shared.state["drives"]
+        shared.report_keys()
+        unknown = shared.keys_problem()
+        ssh_keys, everything = shared.keys["keys"].values(), sorted(shared.drives())
+    result = []
+    for key in everything:
+        lock = runtime.try_drive(key)
+        if lock is not None:
+            os.close(lock)
+        record = drives.get(key, {})
+        report = record.get("report", {})
+        mine = [p.partition(":")[::2] for p, owner in places.items() if owner == key]
+        result.append({
+            "id": record.get("identity"), "mountpoint": record.get("mountpoint"),
+            "running": lock is None, "ready": report.get("done", False),
+            "signer": report.get("signer"), "sequence": report.get("sequence"),
+            "sealed_again": _sealed_again(record) if record and lock is None else None,
+            "problem": report.get("problem", ""), "bundles": report.get("bundles", []),
+            "actions": report.get("actions", []), "locked": report.get("locked", []),
+            "files": [n for kind, n in mine if kind == "file"],
+            "variables": [n for kind, n in mine if kind == "env"],
+            "kept": report.get("kept", []) if lock is None else [],
+            "ssh_keys": [e["public"] for e in ssh_keys if key in e["drives"]]})
+    return result, unknown
+
+
+def _warn_of_target():
+    if not target.known():
+        print(f"  note: systemd does not know {target.NAME}, so at shutdown programs may lose "
+              "their\n  credentials too early: run 'boundvault udevmon install'")
+
+
+def _status(args, settings):
+    (drives, unknown), wrong = _published(settings), ""
+    try:
+        config.load()
+    except (Refused, OSError) as exc:
+        wrong = str(exc)
+    try:
+        others = idle.drives(settings, {state.drive_key(d["id"]) for d in drives if d["id"]})
+    except Refused:
+        others = None
+    if args.json:
+        reporting.show({"drives": drives, "others": others, "configuration": wrong,
+                        "ssh_keys_problem": unknown, "target": target.known()})
+        return 0
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        _show_status(drives, others, wrong)
+    print(reporting.plain(out.getvalue()), end="")
+    return 0
+
+
+def _show_status(drives, others, wrong):
+    if wrong:
+        print(f"the configuration cannot be used, so no drive can start: {wrong}")
+    if not drives:
+        print("nothing is published")
+    for found in drives:
+        print((f"drive {found['id']} at {found['mountpoint']}" if found["id"]
+               else "a drive that has gone")
+              + ("" if found["running"] else ": LEFT BEHIND, run 'boundvault cleanup'"))
+        if found["signer"]:
+            print(f"  signed by {found['signer']}, sequence {found['sequence']}")
+        if found["sealed_again"]:
+            print("  SEALED AGAIN since then. To use the new contents: "
+                  f"boundvault {shlex.quote(found['mountpoint'])}")
+        if found["running"] and not found["ready"]:
+            print("  not ready yet")
+        for name in found["files"]:
+            print(f"  file {name}")
+        for name in found["variables"]:
+            print(f"  variable {name}")
+        _show_kept(found["kept"])
+        for public in found["ssh_keys"]:
+            print(f"  SSH key {public[:30]}...")
+        for bundle in found["bundles"]:
+            if bundle["problem"]:
+                print(f"  bundle {bundle['name']}: {bundle['problem']}")
+            elif bundle["state"] == "other-computer":
+                print(f"  bundle {bundle['name']}: not for this computer")
+        if found["problem"]:
+            print(f"  {found['problem']}: it is looked for again while the drive is in")
+        for one in found["locked"]:
+            if one["problem"]:
+                print(f"  locked file {one['name']}: {one['problem']}")
+        for action in found["actions"]:
+            print(f"  action {action['name']}: " + (action["error"] or (
+                "registered" if action["registered"] else "not registered here")))
+    for found in others or ():
+        print(f"drive {found['id'] or 'without an identity'} at {found['mountpoint']} is not in "
+              f"use: {found['problem']}" + (f"\n  {found['advice']}" if found["advice"] else ""))
+    if others is None:
+        print("which other drives are in is not known: lsblk gave no usable list")
+    if drives:
+        _warn_of_target()
+
+
+def _drive_key(text):
+    if not re.fullmatch(r"[0-9a-f]{16}", text):
+        raise argparse.ArgumentTypeError("not a drive key")
+    return text
+
+
+def _command(commands, name, summary, description):
+    """A subcommand: `summary` is its line in the list, `description` its own help."""
+    return commands.add_parser(name, help=summary, description=description)
+
+
+def build_parser():
+    """The whole command line. Building it reads and changes nothing."""
+    parser = argparse.ArgumentParser(prog="boundvault", description=(
+        "Credentials on a removable drive, signed by you and opened only by chosen hosts."))
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}",
+                        help="show the version and exit")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    seal = _command(commands, "seal", "write a drive's bundles and sign them", (
+        "Encrypt what the source folder lists for this drive, sign it, write it and read it back. "
+        "Do not pull the drive before the command says that it is sealed."))
+    seal.set_defaults(run=_seal)
+    folder = _command(commands, "source", "show or change what the drives are sealed from",
+                      "Show or change the source folder. No secret is shown.")
+    does = folder.add_subparsers(dest="what", required=True, metavar="WHAT")
+    showing = _command(does, "show", "hosts, bundles and drives, and which must be sealed", (
+        "Show the computers, bundles and drives of the source folder, and which drives must be "
+        "sealed again and why."))
+    showing.add_argument("--drive", metavar="MOUNTPOINT",
+                         help="also look at the drive mounted there")
+    applying = _command(does, "apply", "list drives and choose what they carry, read as a "
+                        "JSON list of steps from standard input: drive-add, drive-set", (
+                            "Change the drives of the source folder. The steps are a JSON list on "
+                            "standard input, and all of them are made or none. No drive is "
+                            "written: seal it afterwards."))
+    encrypts = _command(does, "encrypt", "encrypt the secrets of the source folder with a "
+                        "passphrase", (
+                            "Write an encrypted file beside each readable secret of the source "
+                            "folder and compare the two. The first time it makes the folder's key "
+                            "and asks for a new passphrase. Nothing is deleted, unless you say so "
+                            "in a second call."))
+    encrypts.add_argument("--delete-readable", action="store_true",
+                          help="compare once more, then delete the readable files")
+    putting = _command(does, "put", "store a secret in a bundle, without the passphrase", (
+        "Store a file or standard input as a secret of a bundle. In an encrypted source folder it "
+        "is encrypted, and no passphrase is needed."))
+    putting.add_argument("bundle", metavar="BUNDLE", help="name of the bundle")
+    putting.add_argument("name", metavar="NAME", help="what 'source' in its bundle.toml says")
+    putting.add_argument("file", metavar="FILE", nargs="?",
+                         help="what to store (default: standard input)")
+    putting.add_argument("--replace", action="store_true", help="replace the one that is there")
+    making = _command(does, "new-key", "make a key that unlocks files on a computer", (
+        "Make an unlocking key and put it into a bundle of the encrypted source folder. It shows "
+        "the public half, which files are encrypted with. The private half is never readable on "
+        "the disk."))
+    making.add_argument("name", metavar="NAME", help="name of the key")
+    making.add_argument("bundle", metavar="BUNDLE",
+                        help="the bundle that brings it, made if there is none")
+    for command in (encrypts, putting, making):
+        command.add_argument("--source", metavar="DIR",
+                             help="source folder (default: [seal] source)")
+        command.set_defaults(key=None)
+    for command in (seal, showing, applying):
+        command.add_argument("--source", metavar="DIR",
+                             help="source folder (default: [seal] source)")
+        command.add_argument("--key", metavar="FILE",
+                             help="SSH signing key (default: [seal] key)")
+    for command in (seal, applying):
+        command.add_argument("--dry-run", action="store_true",
+                             help="check everything, write nothing")
+    folder.set_defaults(run=_source)
+    inspect = _command(
+        commands, "inspect", "verify a drive and list what this computer could open", (
+            "Verify a drive's signature and list by name what this computer could open. Nothing "
+            "is published and nothing is written."))
+    inspect.add_argument("--signers", metavar="FILE", help="trusted signers "
+                         "(default: allowed_signers in the configuration folder)")
+    inspect.set_defaults(run=_inspect)
+    serve = _command(
+        commands, "serve", "publish a drive's contents until it goes (stays running)", (
+            "Publish a drive's contents, run the programs that wait for it, and withdraw "
+            "everything when it goes. This is the service that 'start' starts."))
+    serve.add_argument("--notify", action="store_true", help="show problems on the desktop too")
+    serve.add_argument("--drive", metavar="KEY", type=_drive_key,
+                       help="refuse any other drive (used by systemd)")
+    serve.set_defaults(run=_serve)
+    launch = _command(commands, "start", "start a drive's service and return; "
+                      "'boundvault /MOUNTPOINT' does the same", (
+                          "Start the service of a drive and return. A drive that boundvault did "
+                          "not seal is ignored without a message. If the drive is served "
+                          "already, its service looks at it again."))
+    launch.add_argument("--wait", action="store_true",
+                        help="until it has published everything and run the actions")
+    launch.add_argument("--timeout", type=int, default=180, metavar="SECONDS",
+                        help="how long to wait (default 180)")
+    launch.set_defaults(run=_launch)
+    status = _command(commands, "status", "show what is published",
+                      "Show by name what each drive has published on this computer now.")
+    status.set_defaults(run=_status)
+    action = _command(commands, "action", "what the actions named by drives run here",
+                      "Register the programs that the actions named by drives run here.")
+    whats = action.add_subparsers(dest="what", required=True, metavar="WHAT")
+    add = _command(whats, "add", "register or replace one, read as JSON from standard "
+                   "input: arrived, withdrawing, timeout", (
+                       "Register an action, or replace it. Standard input has a JSON table with "
+                       "'arrived', 'withdrawing' or both, each a list with a program's absolute "
+                       "path and its arguments, and optionally 'timeout' in seconds."))
+    listing = _command(whats, "list", "show the registered ones", "Show the registered actions.")
+    removing = _command(whats, "remove", "forget one",
+                        "Forget an action. It is no error if there is none.")
+    for command in (add, removing):
+        command.add_argument("name", metavar="NAME", help="the action, as drives name it")
+    action.set_defaults(run=_action)
+    lockeds = _command(commands, "locked", "files that stay encrypted here until a drive "
+                       "brings their key", (
+                           "Files that stay encrypted on this computer and can be read only while "
+                           "a drive is in that brings their unlocking key."))
+    whats = lockeds.add_subparsers(dest="what", required=True, metavar="WHAT")
+    registering = _command(whats, "add", "register one, read as JSON from standard input: key, "
+                           "recipient, file, dest", (
+                               "Register a file. Standard input has a JSON table: 'key', the "
+                               "unlocking key's name; 'recipient', its public half; 'file', where "
+                               "the encrypted file is; 'dest', where it is to appear below "
+                               "$XDG_RUNTIME_DIR/boundvault. The same again changes nothing."))
+    registering.add_argument("--replace", action="store_true",
+                             help="replace a different registration of this name")
+    known = _command(whats, "list", "show the registered ones", "Show the registered files.")
+    forgetting = _command(whats, "remove", "forget one; its encrypted file stays", (
+        "Forget a registration. The encrypted file stays. It is no error if there is none."))
+    writing = _command(whats, "write", "encrypt a file or standard input, without a drive", (
+        "Encrypt a file or standard input as a registered file. Needs no drive and no passphrase. "
+        "The original is not changed."))
+    checking = _command(whats, "check", "try the encrypted file with the drive that is in", (
+        "Open the encrypted file with the drive's key, as when the drive arrives, and say "
+        "whether that works. Nothing is published."))
+    for command in (registering, forgetting, writing, checking):
+        command.add_argument("name", metavar="NAME", help="how this computer calls the file")
+    writing.add_argument("file", metavar="FILE", nargs="?",
+                         help="what to encrypt (default: standard input)")
+    writing.add_argument("--replace", action="store_true",
+                         help="replace the encrypted file, and keep the old one as FILE.previous")
+    checking.add_argument("--against", metavar="FILE",
+                          help="also compare with this file, or with standard input: -")
+    checking.add_argument("mountpoint", metavar="MOUNTPOINT", help="where the drive is mounted")
+    lockeds.set_defaults(run=_locked)
+    version = _command(commands, "version", "show the version and the feature names", (
+        "Show the version and the names of its features, for programs to test."))
+    version.set_defaults(run=_version)
+    for command in (seal, showing, applying, encrypts, putting, making, registering, known, writing, checking,
+                    inspect, launch, status, listing, version):
+        command.add_argument("--json", action="store_true", help="print JSON for programs")
+    cleanup = _command(commands, "cleanup", "withdraw everything now", (
+        "Stop the services of all drives and withdraw everything that is published. It works "
+        "with a broken configuration too."))
+    cleanup.add_argument("--drive", metavar="KEY", type=_drive_key,
+                         help="only what an ended service of this drive left (used by systemd)")
+    cleanup.set_defaults(run=_cleanup)
+    udevmon = _command(commands, "udevmon", "let udevmon start the services; also installs "
+                       f"or removes {target.NAME}", (
+                           "Have udevmon run boundvault for every drive that is mounted, and "
+                           f"install {target.NAME}, or take both away."))
+    udevmon.add_argument("what", choices=("install", "remove"), help="what to do")
+    udevmon.add_argument("--dry-run", action="store_true", help="show the change, make none")
+    udevmon.add_argument("--config", metavar="FILE", help="udevmon's configuration file")
+    udevmon.set_defaults(run=_udevmon)
+    for command in (seal, inspect, serve, launch):
+        command.add_argument("mountpoint", metavar="MOUNTPOINT", help="where the drive is mounted")
+    return parser
+
+
+def main(argv=None):
+    """Run one command and return its exit status: 0 done, 2 wrong usage, 130 interrupted,
+    others as in `reporting.STATUS`."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0].startswith("/"):    # as udevmon and others call it
+        argv = ["start", *argv]
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    as_json = getattr(args, "json", False)
+    if args.command == "start" and as_json and not args.wait:
+        parser.error("start --json needs --wait")
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))    # no secrets in core dumps
+    try:
+        # What undoes and shows must work whatever is wrong with the configuration.
+        load = config.folders if args.command in ("cleanup", "status", "version") else config.load
+        return args.run(args, load())
+    except Refused as exc:
+        sys.stdout.flush()
+        if as_json:
+            reporting.show({"result": exc.result, "error": str(exc)})
+        print(f"boundvault: {exc}", file=sys.stderr)
+        return exc.status
+    except OSError as exc:
+        message = f"{exc.filename or 'system error'}: {exc.strerror}"
+        if as_json:
+            reporting.show({"result": "failed", "error": message})
+        print(f"boundvault: {message}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
