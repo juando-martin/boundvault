@@ -42,7 +42,9 @@ def mounted():
          "SERIAL,UUID,LABEL,HOTPLUG,RM,TRAN,MOUNTPOINTS"],
         timeout=10)
     try:
-        devices = json.loads(out)["blockdevices"] if status == 0 else None
+        # A label can have any bytes, and lsblk hands them on. One odd stick must not spoil this.
+        text = out.decode("utf-8", "surrogateescape")
+        devices = json.loads(text)["blockdevices"] if status == 0 else None
     except (ValueError, KeyError, TypeError):
         devices = None
     if devices is None:

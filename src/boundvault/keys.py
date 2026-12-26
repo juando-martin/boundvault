@@ -61,7 +61,7 @@ def _secret_service(name, source, _config, _drive):
     if status:
         raise NotYet("the desktop keyring is not running")
     try:
-        unlocked, locked = json.loads(out)["data"]
+        unlocked, locked = json.loads(out.decode("utf-8", "replace"))["data"]
     except (ValueError, KeyError, TypeError):
         raise Refused("the desktop keyring gave no usable answer") from None
     if not unlocked:

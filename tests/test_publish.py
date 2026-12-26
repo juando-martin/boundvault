@@ -228,6 +228,39 @@ class Publishing(Published):
         self.assertEqual(self.box.hook_log(), [f"arrived-{DRIVE}", f"withdrawing-{DRIVE}"])
         self.box.assert_empty()
 
+    def odd_stick(self):
+        """Somebody else's stick is in too, with an old DOS umlaut in its label."""
+        path = self.top / "lsblk.json"
+        listed = json.loads(path.read_text())
+        listed["blockdevices"].append({"serial": "X", "uuid": "1111-2222", "label": "K@CHE",
+                                       "hotplug": True, "mountpoints": [str(self.top / "odd")]})
+        self.write(path, json.dumps(listed).encode().replace(b"@", b"\x9a"))
+
+    def test_a_label_that_is_not_utf_8(self):
+        """It must not keep any other drive from being used, sealed or recognised."""
+        (self.top / "odd").mkdir()
+        self.odd_stick()
+        self.inspect_ok()
+        self.seal()
+        service = self.up()
+        self.box.set_mounts(odd=self.top / "odd")
+        found = json.loads(self.box.command("status", "--json"))
+        self.assertEqual([d["id"] for d in found["drives"]], [str(DRIVE)])
+        self.assertEqual([d["state"] for d in found["others"]], ["not-sealed"])
+        self.box.command("status")
+        self.box.set_mounts(one=None)
+        self.box.end(service)
+
+    def test_waking_up_beside_a_label_that_is_not_utf_8(self):
+        service = self.up()
+        self.odd_stick()
+        self.box.disk_sequence("39")
+        time.sleep(3)                           # longer than launcher.py's SETTLE
+        self.assertIsNone(service.poll())
+        self.assertIn("sync/rclone.conf", self.box.files())
+        self.box.set_mounts(one=None)
+        self.box.end(service)
+
     def stop(self, *argv, status=0):
         return json.loads(self.box.command("stop", "--json", *argv, str(self.mount),
                                            status=status))
