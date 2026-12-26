@@ -85,7 +85,7 @@ age-keygen -y host.key
 ```
 
 You should see a line `age1...`. It is public: send it to S by any way.
-(If N only runs actions and opens no credentials, skip steps 1 and 2; step 5 then says
+(If N only runs actions and opens no credentials, skip steps 1 and 2. Step 5 then says
 `no bundles` or `not for this computer`, which is right.)
 
 **2. On S: allow N to open a bundle.** Compare the `age1...` line on both screens first:
@@ -111,6 +111,7 @@ ssh-keygen -lf ~/.config/boundvault/boundvault_sign.pub
 **4. On N: trust it.** One line: a name for S, then the first two words of what S showed:
 
 ```sh
+mkdir -p -m 700 ~/.config/boundvault
 echo 'desktop namespaces="boundvault" ssh-ed25519 AAAA...' >> ~/.config/boundvault/allowed_signers
 ssh-keygen -lf <(cut -d' ' -f3- ~/.config/boundvault/allowed_signers)
 ```
@@ -139,26 +140,32 @@ use the stick need.
 The finder cannot open it without one of your host keys. They can read the names on it.
 Other files on it (a KeePass database) are not protected by boundvault.
 
-1. On S: see what the lost one carried, and note its `bundles` and `actions`. Then delete it:
+1. On S: see what the lost one was to carry. Note the bundles and actions in its line `after:`
 
    ```sh
-   cat ~/boundvault-source/drives/NAME.toml
-   rm ~/boundvault-source/drives/NAME.toml
+   boundvault source show
    ```
 
-2. Set up another stick with the same. Here the lost one had `bundles = ["cloud"]` and
-   `actions = ["kp-sync"]`; without the actions, no program is told when the stick arrives.
-   On S, with the new one plugged in:
+2. Take it off the list, and set up another stick with the same. Here the lost one was called
+   `daily` and had the bundle `cloud` and the action `kp-sync`. Without the actions, no program
+   is told when the stick arrives. On S, with the new one plugged in:
 
    ```sh
-   echo '[{"do": "drive-add", "name": "daily2", "mountpoint": "'"$STICK"'"},
+   echo '[{"do": "drive-remove", "name": "daily"},
+          {"do": "drive-add", "name": "daily2", "mountpoint": "'"$STICK"'"},
           {"do": "drive-set", "name": "daily2", "add_bundles": ["cloud"],
            "add_actions": ["kp-sync"]}]' | boundvault source apply
    boundvault seal "$STICK"
    ```
 
-   You should see `add bundle cloud, add action kp-sync`, then `sealed and read back: ...`.
-   
+   You should see these lines, then `sealed and read back: ...`:
+
+   ```text
+   drive daily: take it off the list
+   drive daily2: list it
+   drive daily2: add action kp-sync, add bundle cloud
+   ```
+
 3. If the old stick turns up: your computers still accept it, with its old contents. Seal it
    again, or delete its `boundvault` folder.
 
@@ -218,6 +225,7 @@ nothing on the old one.
 2. On T: a signing key of its own, and where both are:
 
    ```sh
+   mkdir -p -m 700 ~/.config/boundvault
    ssh-keygen -t ed25519 -C boundvault -f ~/.config/boundvault/boundvault_sign
    cat >> ~/.config/boundvault/config.toml <<END
 
@@ -252,10 +260,10 @@ cd ~ && tar -czh boundvault-source | age -p > ~/boundvault-source.tar.gz.age
 
 It asks for a passphrase twice. Type one: if you only press Enter, age makes one up and shows
 it once. (`-h` puts the files into the copy that the folder only links to.)
-Keep the file on another disk or in a cloud. Keep the passphrase where you can reach it **without**
-this computer, the stick and that cloud, for example on paper. For a password manager the same
-conditions hold as [below](#if-the-source-folder-is-encrypted). The signing key is not in it:
-a new one is made instead.
+Keep the file on another disk or in a cloud. Keep its passphrase on paper, or somewhere that opens
+**without** it, this computer, your sticks and that cloud, with a second copy elsewhere. The section
+"Where to keep the passphrase" in `docs/configuration.rst` says when a password manager will do.
+The signing key is not in the copy: a new one is made instead.
 
 Try it. This only lists the names, and is the proof that file and passphrase are good:
 
@@ -276,17 +284,12 @@ cd ~ && age -d ~/boundvault-source.tar.gz.age | tar -xz && chmod 700 boundvault-
 After `boundvault source encrypt` there is a `source.key` in the folder, and the secrets in it
 can be read only with its passphrase.
 
-- **Keep a copy of the passphrase that needs neither this computer nor a stick,** for example on
-  paper. A password manager will do if its database opens without this passphrase and without a
-  stick that only this folder can seal, and if there is a copy of the database, and of all that
-  opens it, somewhere else. If not, both are lost together.
+- **Keep a copy of the passphrase that needs neither this computer nor a stick,** as for the
+  [encrypted copy](#the-encrypted-copy-of-the-source-folder).
 - The copy of the folder is still needed: `source.key` is in it, and without that file the
   passphrase opens nothing. It works as above, and so does moving to another computer.
 - **Passphrase lost:** nobody can read the secrets in the folder, or seal from it. The sticks go on
-  working. Get the credentials anew from their providers, or, for files, copy them from
-  `$XDG_RUNTIME_DIR/boundvault/` while a stick is in. Then move `source.key`, `source.pub` and the
-  `.age` files of `bundles/` to another place, put the readable secrets in, and do
-  `boundvault source encrypt` again.
+  working. [Start it again with a new passphrase](#the-passphrase-of-the-source-folder-is-lost).
 - **Passphrase leaked, or computer stolen:** as before, change all credentials. A thief can also try
   passphrases on the folder for as long as they like.
 - **By hand, without boundvault,** in the folder:
@@ -294,6 +297,68 @@ can be read only with its passphrase.
   ```sh
   age -d source.key | age -d -i - bundles/cloud/rclone.conf.age
   ```
+
+### The passphrase of the source folder is lost
+
+All on S, except where another computer is named. The signing key had the same passphrase? Then
+do steps 1 to 3 of [4](#4-the-signing-key-is-lost-or-leaked) for it too, as "lost".
+
+1. **Save what a stick still gives,** before you change anything. On a computer that opens it,
+   with the stick in, copy your files from `$XDG_RUNTIME_DIR/boundvault/` to a private folder;
+   the variables are in the file `env` there. If a stick [unlocks a file](#if-a-drive-unlocks-a-file-boundvault-locked),
+   copy the readable one too. What you cannot get this way, get anew from its provider.
+   SSH keys are not there: make new ones.
+2. Keep the old folder aside, and take out what cannot be read any more:
+
+   ```sh
+   umask 077
+   cp -a ~/boundvault-source ~/old-source
+   cd ~/boundvault-source && rm source.key source.pub bundles/*/*.age
+   ```
+
+3. An unlocking key cannot be put back: nobody has it in readable form. So take every item with
+   `type = "unlock-key"` out of the `bundle.toml` files, and note its `name` and bundle. If the
+   bundle has nothing else, delete its folder. Here that is the bundle `unlock`. What `hosts/`
+   and `drives/` say of it can stay:
+
+   ```sh
+   grep -l unlock-key bundles/*/bundle.toml
+   rm -r bundles/unlock
+   ```
+
+4. Put the readable secrets into `bundles/`, each under the name that `source` has in its
+   `bundle.toml`. Then encrypt the folder, with a new passphrase:
+
+   ```sh
+   boundvault source encrypt
+   ```
+
+5. Make each unlocking key again, with its old name and bundle. This shows its public half,
+   `age1...`:
+
+   ```sh
+   boundvault source new-key keepass unlock
+   ```
+
+6. On each computer that has a file for that key: register the new public half, and encrypt the
+   readable file from step 1 for it. `boundvault locked list --json` shows the other three values:
+
+   ```sh
+   boundvault locked add database --replace <<END
+   {"key": "keepass", "recipient": "age1...",
+    "file": "~/.config/kp-sync/database.key.age", "dest": "kp-sync/database.key"}
+   END
+   boundvault locked write --replace database ~/rescue/database.key
+   ```
+
+7. On S: [seal every stick](#seal-every-stick). Then, where the file is, with every stick:
+
+   ```sh
+   boundvault locked check database --against ~/rescue/database.key "$STICK"
+   ```
+
+8. When everything opens again: `boundvault source encrypt --delete-readable`, then delete
+   `~/old-source`, the readable copies of step 1, and `FILE.previous` beside each locked file.
 
 ## If a drive unlocks a file (`boundvault locked`)
 
@@ -306,7 +371,7 @@ readable original. For a KeePass key file it must not be inside that KeePass dat
 | One stick | Nothing for the file: the others still open it |
 | All sticks | [Seal a new one](#1-a-stick-is-lost), with the passphrase of the source folder |
 | The computer's disk | Bring back the source folder and the encrypted file from their copies, or use the independent copy |
-| The passphrase, but a stick still works | Plug it in and copy the readable file from `$XDG_RUNTIME_DIR/boundvault/` to a safe place first. Then as in "Passphrase lost" above, with a new key (`source new-key`), `locked add --replace`, `locked write --replace`, and seal every stick |
+| The passphrase, but a stick still works | [Start the folder again](#the-passphrase-of-the-source-folder-is-lost). Its first step saves the readable file: do that before anything else |
 | The passphrase and all sticks | Only the independent copy is left |
 | **A stick and the computer, stolen** | Change what the file opens: a new KeePass key file. Delete `FILE.previous` afterwards |
 

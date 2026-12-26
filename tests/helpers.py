@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -36,6 +37,22 @@ os.environ.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={NOWHERE}/bus",
 
 SECRET = "s3cret-TOKEN-0xDEADBEEF"
 DRIVE = drive.Identity("SER123", "AB12-CD34")
+
+
+def fields(data):
+    """Every key anywhere in a JSON value."""
+    if isinstance(data, dict):
+        return set(data).union(*map(fields, data.values()))
+    return set().union(*map(fields, data)) if isinstance(data, list) else set()
+
+
+def documented(output):
+    """The JSON that a command printed. Every field of it must be in the manual."""
+    data = json.loads(output)
+    page = pathlib.Path(__file__).resolve().parent.parent / "docs" / "commands.rst"
+    missing = fields(data) - set(re.findall(r"``([a-z_]+)``", page.read_text()))
+    assert not missing, f"not in docs/commands.rst: {missing}"
+    return data
 
 
 def sh(*argv, data=None):

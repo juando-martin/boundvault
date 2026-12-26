@@ -34,7 +34,8 @@ Documentation, in `docs/` (readable as it is, or as a web manual, see below):
 
 Needs Linux, Python 3.10 or later, `age`, `ssh-keygen` (OpenSSH 8.2 or later)
 and `lsblk`. To start by itself: systemd and [udevmon](https://github.com/juando-martin/udevmon) (or anything else that runs
-`boundvault MOUNTPOINT` after a mount). For the desktop keyring: `secret-tool`.
+`boundvault MOUNTPOINT` after a mount). For the desktop keyring: `secret-tool` and `busctl`.
+To be told of problems on the desktop: `notify-send`.
 
 ```
 boundvault seal --dry-run MOUNTPOINT    check the source folder, write nothing
@@ -61,7 +62,8 @@ contents should declare `After=boundvault.target`, so that at shutdown they stop
 before anything is withdrawn.
 
 `~/.config/boundvault/config.toml` names the host's key and, on the sealing
-computer, the source folder (DESIGN.md 9.1) and the signing key:
+computer, the [source folder](https://github.com/juando-martin/boundvault/blob/main/docs/configuration.rst#the-source-folder)
+and the signing key:
 
 ```toml
 [host]
@@ -91,15 +93,17 @@ A bundle's items are listed in `bundles/NAME/bundle.toml` of the source folder:
 [[item]]
 type = "file"
 source = "rclone.conf"
-dest = "kp-sync/rclone.conf"    # first for whom it is, then the file
+dest = "kp-sync/rclone.conf"    # first the program that uses it, then the file
 ```
 
-Files are published below `$XDG_RUNTIME_DIR/boundvault/`, and programs use them only
-if they are told that path. For a program that can only be told by a variable, add
-`env = "NAME"`: it is set to the path in boundvault's `env` file, and replaces your own
-setting wherever you load that file (`RCLONE_CONFIG` would hide your own rclone
-configuration). Programs of the host can be told (DESIGN.md 8), for every drive as below, or
-only for drives that name an action registered with `boundvault action add`:
+Files are published below `$XDG_RUNTIME_DIR/boundvault/`. A program finds a file only if you give
+it that path. If it reads the path from a variable, add `env = "NAME"` to the item, and load
+boundvault's `env` file where the program starts. The variable then replaces your own value of it:
+`RCLONE_CONFIG` would hide your own rclone configuration.
+
+Other programs can be run when a drive comes and goes: for every drive as below, or only for
+drives that name an action registered with `boundvault action add`
+([For other programs](https://github.com/juando-martin/boundvault/blob/main/docs/integration.rst)):
 
 ```toml
 [[hook]]

@@ -24,7 +24,29 @@ A file that a drive unlocks.
 \fB\(ti/boundvault\-source/\fR
 The source folder, only where drives are sealed. You choose the place.
 .PP
-If \fBXDG_CONFIG_HOME\fR is set, it is used in place of \fB\(ti/.config\fR, and \fBXDG_STATE_HOME\fR in place of \fB\(ti/.local/state\fR.
+In the examples \fBkp\-sync\fR and \fBmy\-sync\fR stand for the program that uses the credentials.
+.SH ENVIRONMENT
+.TP
+\fBXDG_RUNTIME_DIR\fR
+Required to publish anything: the private folder in memory that systemd makes at login.
+.TP
+\fBXDG_CONFIG_HOME\fR
+Used in place of \fB\(ti/.config\fR.
+.TP
+\fBXDG_STATE_HOME\fR
+Used in place of \fB\(ti/.local/state\fR.
+.TP
+\fBXDG_DATA_HOME\fR
+Used in place of \fB\(ti/.local/share\fR, for the menu entry of the window.
+.TP
+\fBDISPLAY\fR, \fBWAYLAND_DISPLAY\fR
+With one of them a passphrase is asked for in a window, without them in the terminal.
+.TP
+\fBSSH_ASKPASS\fR
+The program that opens this window. See \fBaskpass\fR below.
+.TP
+\fBSSH_ASKPASS_REQUIRE\fR
+\fBforce\fR: use that program also without a display. \fBnever\fR: always ask in the terminal.
 .SH config.toml
 .PP
 Other users must not be able to write to it. A complete example:
@@ -227,7 +249,7 @@ source = "id_backup"
 A file beside \fBbundle.toml\fR. It may be a link to a file elsewhere.
 .TP
 \fBdest\fR (for: \fBfile\fR)
-The path below \fB$XDG_RUNTIME_DIR/boundvault/\fR, up to 4 levels. Let the first say for whom it is.
+The path below \fB$XDG_RUNTIME_DIR/boundvault/\fR, up to 4 levels. Let the first say for whom it is. It cannot be \fBenv\fR, \fBjournal\fR, \fBstate\fR or \fBlocks\fR, which boundvault uses itself.
 .TP
 \fBenv\fR (for: \fBfile\fR)
 Optional: a variable that is set to the file\(aqs full path.
@@ -237,7 +259,7 @@ The variable. Its value is the text in \fBsource\fR, on one line.
 .PP
 An SSH key must have no passphrase. Every file in the folder must be used by an item.
 .PP
-Limits: 16 bundles and 16 actions for each drive, 64 items and nearly 4 MiB for each bundle.
+The limits are in "Names and limits".
 .SH THE SOURCE FOLDER ENCRYPTED
 .PP
 .RS 4
@@ -281,13 +303,13 @@ Only \fBage\fR is needed to read a secret by hand:
 age \-d source.key | age \-d \-i \- bundles/cloud/rclone.conf.age
 .fi
 .RE
-.PP
-An older boundvault does not know the encrypted files and refuses to seal from such a folder.
 .SH FILES THAT A DRIVE UNLOCKS
 .PP
 A file can stay on this computer, encrypted, and be readable only while a drive is in. The drive brings the key, not the file. Whoever has only the disk or only the drive cannot read it; whoever has both can.
 .PP
-Where the drives are sealed, make the key, list the new bundle for the computer and for the drives, and seal them:
+This needs an encrypted source folder ("The source folder encrypted"), since the key is never readable on the disk.
+.PP
+\fB1. Make the key,\fR where the drives are sealed. This shows its public half, \fBage1...\fR:
 .PP
 .RS 4
 .nf
@@ -295,7 +317,7 @@ boundvault source new\-key keepass unlock
 .fi
 .RE
 .PP
-It is an item of its bundle:
+The key is an item of the bundle \fBunlock\fR, which is made if there is none:
 .PP
 .RS 4
 .nf
@@ -307,7 +329,30 @@ recipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 .fi
 .RE
 .PP
-On the computer that has the file, \fBboundvault locked add NAME\fR writes \fB\(ti/.config/boundvault/locked.d/NAME.toml\fR:
+\fB2. Let a computer and the drives have it.\fR Add \fB"unlock"\fR to \fBbundles\fR in the computer\(aqs \fBhosts/NAME.toml\fR. For each drive do this, then seal it:
+.PP
+.RS 4
+.nf
+echo \(aq[{"do": "drive\-set", "name": "daily", "add_bundles": ["unlock"]}]\(aq |
+    boundvault source apply
+boundvault seal MOUNTPOINT
+.fi
+.RE
+.PP
+\fB3. Register the file,\fR on the computer that has it, with the public half from step 1. Here the file is called \fBdatabase\fR:
+.PP
+.RS 4
+.nf
+boundvault locked add database <<END
+{"key": "keepass",
+ "recipient": "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+ "file": "\(ti/.config/kp\-sync/database.key.age",
+ "dest": "kp\-sync/database.key"}
+END
+.fi
+.RE
+.PP
+This writes \fB\(ti/.config/boundvault/locked.d/database.toml\fR:
 .PP
 .RS 4
 .nf
@@ -320,9 +365,7 @@ dest = "kp\-sync/database.key"
 .PP
 \fBfile\fR is an age file of at most 1 MiB, for \fBrecipient\fR. It is opened when a drive brings the key \fBkey\fR, and appears at \fBdest\fR before any program runs. If it is missing, damaged or for another key, that is reported and everything else goes on. A drive that does not bring the key is no error.
 .PP
-A computer with an older boundvault skips the key and says so. Install the new version there first.
-.PP
-Encrypt the file and try it, with each of your drives:
+\fB4. Encrypt the file and try it,\fR with each of your drives:
 .PP
 .RS 4
 .nf
@@ -332,6 +375,39 @@ boundvault locked check database \-\-against \(ti/database.key MOUNTPOINT
 .RE
 .PP
 \fBThe encrypted file is worth nothing without the key.\fR Keep a copy of the file that opens without a drive and without this computer, before you delete the readable one.
+.SH NAMES AND LIMITS
+.PP
+What does not fit is refused, with a message.
+.TP
+Names of computers, drives, bundles, actions, unlocking keys and locked files
+1 to 32 small letters, digits and hyphens, with no hyphen at either end
+.TP
+Names of secrets, and each level of \fBdest\fR
+1 to 100 letters, digits and \fB._\-\fR, beginning with a letter, a digit or \fB_\fR
+.TP
+Names of variables
+1 to 100 letters, digits and \fB_\fR, not beginning with a digit
+.TP
+Names in \fBallowed_signers\fR
+1 to 100 letters, digits and \fB@._\-\fR, beginning with a letter or digit
+.TP
+A drive
+16 bundles and 16 actions
+.TP
+A bundle
+64 items, 64 public keys of computers, and nearly 4 MiB
+.TP
+A file that a drive unlocks
+960 KiB. The name in \fBfile\fR must not end in \fB.new\fR or \fB.previous\fR
+.TP
+\fBconfig.toml\fR
+100 hooks, and 16 names in \fBidentity\fR
+.TP
+\fBsource apply\fR
+100 steps in at most 64 KiB
+.TP
+A passphrase
+1000 bytes, without control characters
 .SH FILES THAT BOUNDVAULT KEEPS ITSELF
 .PP
 None of them holds a secret, except what is published. There is nothing to edit here.

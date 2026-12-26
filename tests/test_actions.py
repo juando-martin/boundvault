@@ -9,7 +9,7 @@ import sys
 import time
 import unittest
 
-from helpers import DRIVE, SECRET, World
+from helpers import DRIVE, SECRET, World, documented
 from test_publish import LAUNCHER
 from test_service import Session
 
@@ -44,7 +44,7 @@ class Actions(Session):
         return done.stdout, done.stderr
 
     def json(self, *argv, status=0):
-        return json.loads(self.program(*argv, "--json", status=status)[0])
+        return documented(self.program(*argv, "--json", status=status)[0])
 
     def ready(self):
         return any(d["ready"] for d in self.json("status")["drives"])

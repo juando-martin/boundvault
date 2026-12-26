@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from helpers import DRIVE, SECRET, World, sh
+from helpers import DRIVE, SECRET, World, documented, sh
 
 from boundvault import (Refused, bundle, child, cli, config, drive, idle, publishing, reporting,
                         state, watching)
@@ -109,6 +109,8 @@ class Host:
                               capture_output=True, timeout=30)
         self.test.assertEqual(done.returncode, status, done.stdout + done.stderr)
         self.test.assertNotIn(SECRET, done.stdout + done.stderr)
+        if "--json" in argv and "--watch" not in argv:
+            documented(done.stdout)
         return done.stdout
 
     def hook_log(self):

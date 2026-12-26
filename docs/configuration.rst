@@ -22,8 +22,33 @@ typing mistake is noticed. Paths in settings must be absolute or start with
    * - ``~/boundvault-source/``
      - The source folder, only where drives are sealed. You choose the place.
 
-If ``XDG_CONFIG_HOME`` is set, it is used in place of ``~/.config``, and
-``XDG_STATE_HOME`` in place of ``~/.local/state``.
+In the examples ``kp-sync`` and ``my-sync`` stand for the program that uses the
+credentials.
+
+Environment
+-----------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 38 62
+
+   * - Variable
+     - What it does
+   * - ``XDG_RUNTIME_DIR``
+     - Required to publish anything: the private folder in memory that systemd makes at login.
+   * - ``XDG_CONFIG_HOME``
+     - Used in place of ``~/.config``.
+   * - ``XDG_STATE_HOME``
+     - Used in place of ``~/.local/state``.
+   * - ``XDG_DATA_HOME``
+     - Used in place of ``~/.local/share``, for the menu entry of the window.
+   * - ``DISPLAY``, ``WAYLAND_DISPLAY``
+     - With one of them a passphrase is asked for in a window, without them in the terminal.
+   * - ``SSH_ASKPASS``
+     - The program that opens this window. See ``askpass`` below.
+   * - ``SSH_ASKPASS_REQUIRE``
+     - ``force``: use that program also without a display. ``never``: always ask in the
+       terminal.
 
 config.toml
 -----------
@@ -288,7 +313,8 @@ only so that computers recognise it.
    * - ``dest``
      - ``file``
      - The path below ``$XDG_RUNTIME_DIR/boundvault/``, up to 4 levels. Let
-       the first say for whom it is.
+       the first say for whom it is. It cannot be ``env``, ``journal``, ``state`` or
+       ``locks``, which boundvault uses itself.
    * - ``env``
      - ``file``
      - Optional: a variable that is set to the file's full path.
@@ -299,8 +325,7 @@ only so that computers recognise it.
 An SSH key must have no passphrase. Every file in the folder must be used by
 an item.
 
-Limits: 16 bundles and 16 actions for each drive, 64 items and nearly 4 MiB
-for each bundle.
+The limits are in :ref:`limits`.
 
 .. _encrypted-source:
 
@@ -351,9 +376,6 @@ Only ``age`` is needed to read a secret by hand::
 
    age -d source.key | age -d -i - bundles/cloud/rclone.conf.age
 
-An older boundvault does not know the encrypted files and refuses to seal from such
-a folder.
-
 .. _locked-files:
 
 Files that a drive unlocks
@@ -363,12 +385,14 @@ A file can stay on this computer, encrypted, and be readable only while a drive 
 in. The drive brings the key, not the file. Whoever has only the disk or only
 the drive cannot read it; whoever has both can.
 
-Where the drives are sealed, make the key, list the new bundle for the computer
-and for the drives, and seal them::
+This needs an encrypted source folder (:ref:`encrypted-source`), since the key is never
+readable on the disk.
+
+**1. Make the key,** where the drives are sealed. This shows its public half, ``age1...``::
 
    boundvault source new-key keepass unlock
 
-It is an item of its bundle:
+The key is an item of the bundle ``unlock``, which is made if there is none:
 
 .. code-block:: toml
 
@@ -378,8 +402,24 @@ It is an item of its bundle:
    source = "keepass.key"
    recipient = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"
 
-On the computer that has the file, ``boundvault locked add NAME`` writes
-**~/.config/boundvault/locked.d/NAME.toml**:
+**2. Let a computer and the drives have it.** Add ``"unlock"`` to ``bundles`` in the computer's
+``hosts/NAME.toml``. For each drive do this, then seal it::
+
+   echo '[{"do": "drive-set", "name": "daily", "add_bundles": ["unlock"]}]' |
+       boundvault source apply
+   boundvault seal MOUNTPOINT
+
+**3. Register the file,** on the computer that has it, with the public half from step 1. Here
+the file is called ``database``::
+
+   boundvault locked add database <<END
+   {"key": "keepass",
+    "recipient": "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+    "file": "~/.config/kp-sync/database.key.age",
+    "dest": "kp-sync/database.key"}
+   END
+
+This writes **~/.config/boundvault/locked.d/database.toml**:
 
 .. code-block:: toml
 
@@ -393,10 +433,7 @@ drive brings the key ``key``, and appears at ``dest`` before any program runs. I
 it is missing, damaged or for another key, that is reported and everything else goes
 on. A drive that does not bring the key is no error.
 
-A computer with an older boundvault skips the key and says so. Install the new
-version there first.
-
-Encrypt the file and try it, with each of your drives::
+**4. Encrypt the file and try it,** with each of your drives::
 
    boundvault locked write database ~/database.key
    boundvault locked check database --against ~/database.key MOUNTPOINT
@@ -404,6 +441,40 @@ Encrypt the file and try it, with each of your drives::
 **The encrypted file is worth nothing without the key.** Keep a copy of the file
 that opens without a drive and without this computer, before you delete the readable
 one.
+
+.. _limits:
+
+Names and limits
+----------------
+
+What does not fit is refused, with a message.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - What
+     - Limit
+   * - Names of computers, drives, bundles, actions, unlocking keys and locked files
+     - 1 to 32 small letters, digits and hyphens, with no hyphen at either end
+   * - Names of secrets, and each level of ``dest``
+     - 1 to 100 letters, digits and ``._-``, beginning with a letter, a digit or ``_``
+   * - Names of variables
+     - 1 to 100 letters, digits and ``_``, not beginning with a digit
+   * - Names in ``allowed_signers``
+     - 1 to 100 letters, digits and ``@._-``, beginning with a letter or digit
+   * - A drive
+     - 16 bundles and 16 actions
+   * - A bundle
+     - 64 items, 64 public keys of computers, and nearly 4 MiB
+   * - A file that a drive unlocks
+     - 960 KiB. The name in ``file`` must not end in ``.new`` or ``.previous``
+   * - ``config.toml``
+     - 100 hooks, and 16 names in ``identity``
+   * - ``source apply``
+     - 100 steps in at most 64 KiB
+   * - A passphrase
+     - 1000 bytes, without control characters
 
 Files that boundvault keeps itself
 ----------------------------------

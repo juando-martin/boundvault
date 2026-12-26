@@ -33,6 +33,8 @@ alone.
      - ``action add``, ``action list``, ``action remove``
    * - Start by itself
      - ``udevmon``
+   * - See and seal in a window
+     - ``gui``
    * - Ask for the version and features
      - ``version``
 
@@ -59,7 +61,7 @@ Exit statuses
    * - 1
      - ``incomplete``
      - The drive is trusted, but a bundle or locked file for this computer cannot
-       be used, or only in part.
+       be used, or only in part. ``stop``: some things could not be withdrawn.
    * - 1
      - ``action-failed``
      - Everything was published, but a hook or action failed.
@@ -69,7 +71,8 @@ Exit statuses
    * - 1
      - ``different``
      - Two things that must be the same differ: a readable file of the source
-       folder and its encrypted copy, or what ``locked check`` compares.
+       folder and its encrypted copy, two copies of the host key, or what ``locked check``
+       compares.
    * - 1
      - ``not-registered``
      - ``locked``: there is no file of that name.
@@ -131,11 +134,12 @@ drive, also when the exit status is not 0. That is so for these values of
 ``result``: ``ok``, ``incomplete``, ``action-failed``,
 ``not-for-this-computer`` and ``key-not-available``.
 
-``seal`` with several mount points does so too, whatever its ``result``.
+``seal`` with several mount points does so too, whatever its ``result``, and ``stop`` when it
+is ``incomplete``.
 With any other ``result``, and for the other commands whenever they fail, there
 are only ``result`` and ``error`` (the message), and the message goes to
-standard error too. ``status``, ``version`` and ``action list`` have no
-``result`` when they succeed.
+standard error too. ``status``, ``version``, ``action list`` and ``locked list`` have no
+``result`` when they succeed; the two lists are JSON lists.
 
 boundvault seal
 ---------------
@@ -202,14 +206,21 @@ for the signing key too. You are asked a second time only if the signing key has
 another one. A dry run asks for nothing, so it cannot check what is inside the
 encrypted files; ``contents_checked`` is then false.
 
-JSON: ``dry_run``; ``in_use``, true if this computer still has the drive's earlier
-contents in use, null if that cannot be told; ``contents_checked``; ``drive`` with ``id``, ``serial``, ``fs_uuid`` and
-``name``; ``bundles``, each with ``name``, ``hosts`` and ``items``;
-``actions``; ``sequence`` and ``sealed`` (the time), both null after a dry
-run. With several mount points: ``dry_run`` and ``drives``, one for each in their order, with
-``mountpoint``, its own ``result`` and ``error``, and the rest of the above if ``result`` is
-``ok``. The ``result`` of the whole is ``ok`` if all are, ``cancelled``, or that of the first
-drive that failed, and the exit status goes with it.
+JSON:
+
+* ``dry_run``: whether it was one.
+* ``drive``: ``id``, ``serial``, ``fs_uuid`` and ``name``.
+* ``bundles``: ``name``, ``hosts`` and ``items`` (texts for people).
+* ``actions``: a list of names.
+* ``sequence`` and ``sealed`` (the time): both null after a dry run.
+* ``contents_checked``: false if the contents of encrypted files were not looked at.
+* ``in_use``: true if this computer still has the drive's earlier contents in use, null if that
+  cannot be told.
+
+With several mount points there are only ``dry_run`` and ``drives``, one for each in their
+order. Each has ``mountpoint``, its own ``result`` and ``error``, and the rest of the above if
+its ``result`` is ``ok``. The ``result`` of the whole is ``ok`` if all are, ``cancelled``, or
+that of the first drive that failed. The exit status goes with it.
 
 boundvault source show
 ----------------------
@@ -452,7 +463,8 @@ reason ``resealed``, also when you run ``start`` by hand.
    (status 3).
 
 ``--timeout SECONDS``
-   How long ``--wait`` waits. Default: 180.
+   How long ``--wait`` waits. Default: 180. The time in which a window asks for the passphrase
+   of the host key does not count.
 
 ``--expect SERIAL:UUID``
    Do nothing, and say ``other-drive``, if another drive is mounted there.
@@ -586,7 +598,7 @@ boundvault status
    boundvault status --watch
 
 Shows by name what is published and by which drive, who signed it and its sequence
-number. ``SEALED AGAIN`` means that the drive has a newer seal than the one in use.
+number. ``SEALED AGAIN`` means that the drive has another seal than the one in use.
 
 It also shows the drives that are in and not in use, why, and what to do. Drives without
 anything of boundvault are among them if they can be unplugged. For this it reads the
@@ -608,34 +620,46 @@ JSON such a drive is listed too, with ``running`` false. Its ``id`` and
 ``--json``
    Print JSON.
 
-JSON: ``target`` as in ``start``; ``configuration``, what is wrong with
-``config.toml``, empty if nothing is; ``ssh_keys_problem``, why it is not known which SSH
-keys boundvault added, empty if it is; ``others`` and ``drives``. ``key`` tells of this
-computer's own key: ``none`` if ``config.toml`` names none, ``open`` if it can be had now,
-``locked`` or ``unlocked`` if it has a passphrase, ``missing`` if there is none, null if the
-configuration cannot be used. ``askpass`` is the program that asks for that passphrase when a
-drive comes, null if none was found. ``automatic``: whether udevmon
-has boundvault's action, null if it does not say.
+JSON:
 
-``others`` are the drives that are in and not in use, null if they cannot be listed. Each
-has ``id`` (null if it has none), ``mountpoint``, ``problem`` and ``advice`` (texts for
-people), ``name`` and ``label`` as below, ``signer_key`` and ``state``: ``not-sealed``, ``not-trusted``, ``failed`` (such as a seal that was
-interrupted, or a drive that does not answer within 5 seconds) or ``not-started`` (it is
-trusted, but no service runs for it). ``signer_key`` is the fingerprint of the key that a
-``not-trusted`` drive names, else null. Nobody has verified it.
+* ``configuration``: what is wrong with ``config.toml``, empty if nothing is.
+* ``key``, this computer's own key: ``none`` if ``config.toml`` names none, ``open`` if it can
+  be had now, ``locked`` or ``unlocked`` if it has a passphrase, ``missing`` if there is none,
+  null if the configuration cannot be used.
+* ``askpass``: the program that asks for that passphrase when a drive comes, null if none was
+  found.
+* ``automatic``: whether udevmon has boundvault's action, null if it does not say.
+* ``target``: as in ``start``.
+* ``ssh_keys_problem``: why it is not known which SSH keys boundvault added, empty if it is.
+* ``drives`` and ``others``: see below.
 
 ``drives`` are those in use, and those that left something behind. A drive whose host key is
-missing, or that has nothing for this computer, is in use too. Each has ``id``,
-``mountpoint``, ``running`` (its service runs), ``ready`` (everything was
-published and the programs ran), ``signer``, ``sequence``, ``sealed_again`` (whether
-the drive has another seal now, null if that cannot be told), ``problem`` (why the host key
-is missing, else empty), ``name`` (in the source folder, null if there is none or it does not
-list the drive), ``label`` (of the file system, null if it has none or the drive has gone),
-``bundles``, ``actions``, ``hooks`` and ``locked`` as in ``start``, and what it has published: ``files``, ``variables`` and
-``ssh_keys`` (public halves). ``kept`` lists what it would publish if another
-drive did not have it: ``type`` (``file`` or ``env``), ``name``, ``drive`` (who
-has it, null if that drive has gone) and ``differs`` (whether the contents
-differ, null if that cannot be told).
+missing, or that has nothing for this computer, is in use too. Each has:
+
+* ``id`` and ``mountpoint``.
+* ``name``: in the source folder, null if there is none or it does not list the drive.
+* ``label``: of the file system, null if it has none or the drive has gone.
+* ``running``: whether its service runs.
+* ``ready``: whether everything was published and the programs ran.
+* ``signer`` and ``sequence``: who signed it, and the number of the seal.
+* ``sealed_again``: whether the drive has another seal now, null if that cannot be told.
+* ``problem``: why the host key is missing, else empty.
+* ``bundles``, ``actions``, ``hooks`` and ``locked``: as in ``start``.
+* ``files``, ``variables`` and ``ssh_keys`` (public halves): what it has published.
+* ``kept``: what it would publish if another drive did not have it. Each has ``type``
+  (``file`` or ``env``), ``name``, ``drive`` (who has it, null if that drive has gone) and
+  ``differs`` (whether the contents differ, null if that cannot be told).
+
+``others`` are the drives that are in and not in use, null if they cannot be listed. Each has:
+
+* ``id``: null if it has none.
+* ``mountpoint``, and ``name`` and ``label`` as above.
+* ``state``: ``not-sealed``, ``not-trusted``, ``failed`` (such as a seal that was interrupted,
+  or a drive that does not answer within 5 seconds) or ``not-started`` (it is trusted, but no
+  service runs for it).
+* ``problem`` and ``advice``: texts for people.
+* ``signer_key``: the fingerprint of the key that a ``not-trusted`` drive names, else null.
+  Nobody has verified it.
 
 boundvault cleanup
 ------------------
@@ -671,8 +695,7 @@ JSON on standard input:
 
 ``arrived`` or ``withdrawing`` may be left out, but not both. Programs need an
 absolute path. ``timeout`` is in seconds for each program, 1 to 3600, and 120
-if left out. :doc:`integration` has the placeholders and what a program must
-accept.
+if left out. For the placeholders, and what a program must accept, see :doc:`integration`.
 
 ``NAME``
    The action, as drives name it.
@@ -854,7 +877,7 @@ Opens the window: :doc:`window`.
 
 ``--menu-entry``
    Only add it to the applications menu of the desktop
-   (``~/.local/share/applications``).
+   (``$XDG_DATA_HOME/applications``, or ``~/.local/share/applications`` if that is not set).
 
 boundvault version
 ------------------

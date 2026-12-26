@@ -10,7 +10,7 @@ import sys
 import unittest
 from unittest import mock
 
-from helpers import DRIVE, SECRET, World, sh
+from helpers import DRIVE, SECRET, World, documented, sh
 
 from boundvault import cli, drive, editing, sealing, signing
 
@@ -26,7 +26,7 @@ class Commands(World):
                 contextlib.redirect_stderr(err):
             status = cli.main([str(a) for a in argv])
         self.assertNotIn(SECRET, out.getvalue() + err.getvalue())
-        return status, json.loads(out.getvalue())
+        return status, documented(out.getvalue())
 
     def apply(self, *steps, dry=False):
         status, answer = self.json("source", "apply", "--json", *(["--dry-run"] if dry else []),

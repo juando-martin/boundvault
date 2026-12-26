@@ -45,8 +45,7 @@ What to change with the code
 ``tests/test_documentation.py`` fails if one of these is forgotten:
 
 * a command, argument or option that is not in ``docs/commands.rst``;
-* a field of the JSON output, an exit status or a ``result`` word that is not
-  there;
+* an exit status or a ``result`` word that is not there;
 * a feature name or a placeholder that is not in ``docs/integration.rst``;
 * a setting that is not in ``docs/configuration.rst``, or an example there that
   the program does not accept;
@@ -54,6 +53,10 @@ What to change with the code
   or field without a ``#:`` comment;
 * the man pages, after a change in the pages that they are written from;
 * a warning when the manual is built (only where Sphinx is installed).
+
+Every test that reads a command's JSON output also fails if a field of it is not in
+``docs/commands.rst``. ``tests/test_recovery.py`` runs the commands of
+``JOINING-AND-RECOVERY.md`` on throwaway computers.
 
 Docstrings are short, and say what a caller cannot see from the name: what is
 refused, what is written, what is secret. Code in them is in single backquotes.

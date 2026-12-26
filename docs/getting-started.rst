@@ -13,7 +13,8 @@ What you need
 * To start by itself: systemd, and udevmon or anything else that runs
   ``boundvault MOUNTPOINT`` after a mount.
 * For a host key in the desktop keyring: ``secret-tool`` (package
-  ``libsecret-tools``).
+  ``libsecret-tools``) and ``busctl``, which is part of systemd.
+* To be told of problems on the desktop: ``notify-send`` (package ``libnotify-bin``).
 * An encrypted disk and encrypted swap. The source folder has your
   credentials in readable form. boundvault does not check this.
 
@@ -102,7 +103,7 @@ called ``desktop``:
 -------------------------
 
 One file for this computer, and one folder for a bundle called ``cloud``
-that has an rclone configuration:
+that has an rclone configuration. ``kp-sync`` stands for the program that is to use it:
 
 .. code-block:: sh
 

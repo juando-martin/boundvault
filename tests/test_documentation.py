@@ -14,7 +14,7 @@ import tempfile
 import textwrap
 import unittest
 
-from helpers import World
+from helpers import World, documented
 from test_publish import Published
 
 from boundvault import actions, cli, config, locked, reporting, tomlfile
@@ -69,11 +69,17 @@ def undocumented(path):
     return missing
 
 
-def fields(data):
-    """Every key anywhere in a JSON value."""
-    if isinstance(data, dict):
-        return set(data).union(*map(fields, data.values()))
-    return set().union(*map(fields, data)) if isinstance(data, list) else set()
+def settings():
+    """Every key that config.py and keys.py accept in config.toml, from their calls of
+    `rules.table`."""
+    found = set()
+    for name in ("config", "keys"):
+        tree = ast.parse((ROOT / "src/boundvault" / f"{name}.py").read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "table":
+                found |= {n.value for argument in node.args[2:] for n in ast.walk(argument)
+                          if isinstance(n, ast.Constant)}
+    return found - {"host", "source", "seal", "hook"}       # the tables
 
 
 class Pages(unittest.TestCase):
@@ -129,9 +135,9 @@ class Examples(World):
         self.assertEqual((found.wait, len(found.hooks), found.identity),
                          (30, 1, ("keyring", "file")))
         self.assertEqual(found.actions["my-sync"].problem, "")
-        for key in ("recipients", "identity", "wait", "source", "key", "when", "run", "timeout",
-                    "drives", "dest", "env", "name"):
-            self.assertIn(f"   * - ``{key}``", text)
+        self.assertIn("passphrase_wait", settings())
+        for key in settings() | {"source", "dest", "env", "name"}:
+            self.assertRegex(text, rf"(?m)^   \* - ``{key}``|^``{key} = |^   .*``{key}`` (is|are) ")
         (self.root / "hosts/laptop.toml").write_text(_host.replace("age1ql3z7hjy54pw3hyww5ayyfg7zq"
                                                      "gvc7w3j2elw8zmrj2kg5sfn9aqmcac8p", self.recipient))
         (self.root / "drives/daily.toml").write_text(_drive.replace(
@@ -174,8 +180,6 @@ class Examples(World):
 
 class JsonFields(Published):
     def test_every_field(self):
-        text = page("commands")
-        words = set(re.findall(r"``([a-z_]+)``", text))
         self.box.set_mounts(one=self.mount)
         service = self.box.serve(self.mount)
         self.box.wait(lambda: json.loads(self.box.command("status", "--json"))["drives"]
@@ -184,8 +188,7 @@ class JsonFields(Published):
                      ("source", "show", "--drive", str(self.mount)), ("version",),
                      ("seal", "--dry-run", str(self.mount))):
             with self.subTest(argv):
-                found = json.loads(self.box.command(*argv, "--json"))
-                self.assertEqual(fields(found) - words, set())
+                documented(self.box.command(*argv, "--json"))
         self.box.set_mounts(one=None)
         self.box.end(service)
 

@@ -24,5 +24,6 @@ html_theme = "classic"
 html_static_path = ["_static"]
 html_css_files = ["layout.css"]
 exclude_patterns = ["_build"]
+autodoc_mock_imports = ["gi"]        # the window needs GTK, its description does not
 autodoc_member_order = "bysource"
 autodoc_typehints = "none"

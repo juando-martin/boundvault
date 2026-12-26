@@ -17,7 +17,7 @@ import threading
 import unittest
 from unittest import mock
 
-from helpers import SECRET, sh
+from helpers import SECRET, documented, sh
 from boundvault import agecrypt, child, cli, encrypting, files, sealing, signing, source
 from test_source import Commands
 
@@ -99,7 +99,7 @@ class Encrypted(Commands):
         with mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(out), \
                 contextlib.redirect_stderr(io.StringIO()):
             status = cli.main(["source", "put", *map(str, argv), "--json"])
-        answer = json.loads(out.getvalue())
+        answer = documented(out.getvalue())
         self.assertEqual((status, answer["result"]), (expected, result), answer)
         return answer
 

@@ -72,8 +72,8 @@ and no shell is involved:
      - The user logged out.
    * - ``stopped``
      -
-     - Cleanup, shutdown, or the drive is no longer accepted or no longer
-       names the action.
+     - ``boundvault stop``, cleanup, shutdown, or the drive is no longer accepted or no
+       longer names the action.
    * - ``resealed``
      - It was sealed again, or the configuration changed, while the drive was
        published. Also when ``boundvault start`` was then run by hand.
@@ -126,9 +126,14 @@ yours as well: systemd would break that loop by leaving out a stop.
 Answering the questions for a passphrase
 ----------------------------------------
 
-boundvault asks through the program in ``SSH_ASKPASS``, or OpenSSH's usual one, with the
-question as its only argument. Such a program may answer from a password manager. It can
-rely on these three questions. Each is a regular expression for the whole question, without
+boundvault asks through a program, with the question as its only argument. It takes the first
+of these that is set:
+
+* for the host key, when a drive comes: ``askpass`` in ``[host]`` of ``config.toml``,
+  ``SSH_ASKPASS`` of the user manager, OpenSSH's usual program;
+* for everything else: ``SSH_ASKPASS``, ``askpass`` in ``[host]``, OpenSSH's usual program.
+
+Such a program may answer from a password manager. It can rely on these three questions. Each is a regular expression for the whole question, without
 line breaks:
 
 .. code-block:: text

@@ -124,8 +124,8 @@ These count as a departure:
 * the drive is unmounted or pulled;
 * you log out, even if the drive stays: it is published again at the next
   login;
-* the service is stopped: at shutdown, by ``boundvault cleanup``, or because
-  the drive was sealed again.
+* the service is stopped: at shutdown, by ``boundvault stop`` or ``boundvault cleanup``, or
+  because the drive was sealed again.
 
 When the computer **sleeps** with the drive plugged in, everything stays
 published. After waking up, boundvault checks for about 10 seconds that it is
@@ -158,4 +158,5 @@ Sealed again while it is plugged in
 
 ``boundvault MOUNTPOINT`` makes the running service look at the drive and at
 the configuration again. If either changed, it withdraws everything and
-publishes the new contents. If not, nothing happens and no program runs.
+publishes the new contents. If not, no program runs and everything stays, except that a file
+which a drive unlocks (:ref:`locked-files`) is exchanged if its encrypted file changed.

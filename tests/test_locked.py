@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest import mock
 
-from helpers import DRIVE, SECRET, sh
+from helpers import DRIVE, SECRET, documented, sh
 from boundvault import Refused, bundle, cli, config, files, locked
 from test_publish import SECOND, Published
 
@@ -228,7 +228,7 @@ class Registering(Locked):
     def list(self):
         status, out = self.run_cli("locked", "list", "--json")
         self.assertEqual(status, 0, out)
-        return {one["name"]: one for one in json.loads(out)}
+        return {one["name"]: one for one in documented(out)}
 
     def test_list(self):
         self.assertEqual(self.list(), {"database": {
@@ -293,7 +293,7 @@ class Writing(Locked):
         with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(data))), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = cli.main([*map(str, argv), "--json"])
-        answer = json.loads(out.getvalue())
+        answer = documented(out.getvalue())
         self.assertEqual((status, answer["result"]), (expected, result), answer)
         self.assertNotIn(SECRET, out.getvalue() + err.getvalue())
         return answer
@@ -382,7 +382,7 @@ class Writing(Locked):
         self.assertTrue(self.file.is_symlink())
         self.assertEqual(self.open(real), b"B")
         self.assertEqual(self.open(self.top / "elsewhere.previous"), PLAIN)
-        [found] = json.loads(self.run_cli("locked", "list", "--json")[1])
+        [found] = documented(self.run_cli("locked", "list", "--json")[1])
         self.assertTrue(found["previous"])
 
     def test_refused(self):

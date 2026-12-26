@@ -9,6 +9,15 @@ It shows whether your sticks are all right and what to do next. On the computer
 that seals, it also seals sticks and sets up new ones. It runs the same commands as
 you do in a terminal, and everything works without it.
 
+From the window you can also:
+
+* stop using one stick, or all of them (in the menu);
+* unlock this computer's key, if it has a passphrase;
+* have boundvault start by itself (**Set it up…**), if udevmon is there and does not have it yet;
+* withdraw what a stick left behind (**Clean up**);
+* put a new stick in the place of a lost one: **Set up this stick** can take the lost one off
+  the list.
+
 It needs GTK 3 and PyGObject for the Python that runs boundvault: ``python3-gi`` and
 ``gir1.2-gtk-3.0`` on Debian, Ubuntu and Mint. In an environment of its own (``uv``,
 ``pipx``) boundvault does not see the system's PyGObject. Install it there, or make the
@@ -56,8 +65,7 @@ Sealing
 -------
 
 Passphrases are asked for in a window of the desktop's askpass program, never in this
-one. Do not pull the stick before the page says ``Sealed and read back``, and unmount it
-first (**Eject**). A seal can be cancelled until it begins to write. After that it is
+one. Wait for ``Sealed and read back``, then press **Eject** before you pull the stick. A seal can be cancelled until it begins to write. After that it is
 finished, also if the window is closed or dies.
 
 If several sticks that are in must be sealed, **Seal these** does them one after the other

@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from helpers import DRIVE
+from helpers import DRIVE, documented
 from test_encrypted import WORDS, Encrypted
 
 from boundvault import cli, drive, sealing
@@ -40,7 +40,7 @@ class Batch(Encrypted):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             got = cli.main(["seal", "--json", "--progress", *map(str, argv)])
-        answer = json.loads(out.getvalue())
+        answer = documented(out.getvalue())
         self.assertEqual(got, status, answer)
         told = [json.loads(line) for line in err.getvalue().splitlines() if line[0] == "{"]
         return answer, [(one["step"], one["mountpoint"]) for one in told]
