@@ -11,6 +11,8 @@ what actions receive) or needs drives to be sealed again goes under
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-27
+
 - **Changed (incompatible):** `source put` and `source new-key` ask for the passphrase of an encrypted
   folder once on each computer, unless a `seal` or `source encrypt` of this version did so before.
   Where nobody can answer, that first call ends with status 9. For a script that stores secrets, make
