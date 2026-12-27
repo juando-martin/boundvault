@@ -14,7 +14,7 @@ import sys
 from . import (CannotSeal, Incomplete, KeyNotAvailable, NoPassphrase, NotDone, NotSealed, Refused,
                __version__, actions, batch, child, config, drive, editing, encrypting, files,
                hostkey, idle, keeper, keys, launching, locked, notices, observing, opening,
-               reporting, rules, sealing, serving, signing, source, state, target, watching)
+               reporting, rules, sealing, seen, serving, signing, source, state, target, watching)
 from .desktop import manager_environment
 
 
@@ -33,7 +33,7 @@ def _seal(args, settings):
     expected = args.expect or [None] * len(args.mountpoint)
     outcomes = batch.seal(args.mountpoint, expected, root, key, settings, dry_run=args.dry_run,
                           steps=batch.Steps(args.progress), terminal=not args.json,
-                          show=lambda plan: None if args.json else _show_plan(args, plan))
+                          show=lambda one: None if args.json else _show_plan(args, one))
     if len(outcomes) == 1:
         [one] = outcomes
         if one.error:
@@ -82,6 +82,7 @@ def _sealed(args, one):
             "drive": {**_drive(one.identity), "name": plan.drive_name},
             "bundles": [{"name": b.name, "hosts": list(b.hosts),
                          "items": [i.describe() for i in b.content.items]} for b in plan.bundles],
+            "new_keys": [{"name": n, "recipient": r} for n, r in one.new_keys],
             "actions": list(plan.actions), "sequence": new.sequence if new else None,
             "sealed": f"{new.sealed:%Y-%m-%dT%H:%M:%SZ}" if new else None}
 
@@ -102,8 +103,8 @@ def _show_sealed(args, one):
             if one.plan.locked else ""))
 
 
-def _show_plan(args, plan):
-    identity = plan.identity
+def _show_plan(args, one):
+    plan, identity = one.plan, one.identity
     print(f"drive {plan.drive_name} (serial {identity.serial or 'none'}, "
           f"file system {identity.fs_uuid})")
     if not identity.serial:
@@ -118,6 +119,11 @@ def _show_plan(args, plan):
             print(f"    {item.describe()}")
     for name in plan.actions:
         print(f"  action {name}")
+    if one.new_keys:
+        print("  NEW KEYS, which this computer has not sealed for before. If one is not known to "
+              "you, stop\n  now: whoever has it could open these bundles")
+        for name, recipient in one.new_keys:
+            print(f"    {name}: {recipient}")
     if not plan.bundles:
         print("  no bundles: sealed only to be recognised")
     if (plan.bundles or plan.actions) and not args.dry_run:
@@ -183,6 +189,8 @@ def _encrypt(args, root, settings):
               "'boundvault source encrypt --delete-readable'")
     for path in found["remaining"]:
         print(f"only the link was deleted, this file is still readable: {path}")
+    for path in found["linked"]:
+        print(f"{path} had another name on the disk (a hard link), where it is still readable")
     if found["deleted"]:
         print("backups, snapshots and free space of the disk can still have the old contents")
     if not found["encrypted"] and not found["deleted"]:
@@ -227,7 +235,8 @@ def _content(path, limit):
 
 def _put(args, root, settings):
     data = _content(args.file, source.MAX_PAYLOAD)
-    found = encrypting.put(root, settings.state, args.bundle, args.name, data, args.replace)
+    found = encrypting.put(root, settings.state, args.bundle, args.name, data, args.replace,
+                           not args.json)
     if args.json:
         reporting.show({"result": "ok", "error": "", **found})
         return 0
@@ -241,7 +250,7 @@ def _put(args, root, settings):
 
 
 def _new_key(args, root, settings):
-    found = encrypting.new_key(root, settings.state, args.name, args.bundle)
+    found = encrypting.new_key(root, settings.state, args.name, args.bundle, not args.json)
     if args.json:
         reporting.show({"result": "ok", "error": "", **found})
         return 0
@@ -304,14 +313,17 @@ def _inspect(args, settings):
     unlocked = [one.describe() for one in locked.unlock(settings.locked,
                                                            _contents(opened))]
     result = reporting.result(bundles, locked=unlocked)
+    older = seen.higher(settings.state, identity, opened.header.sequence)
     if args.json:
         reporting.show({"result": result, "error": failure, "drive": _drive(identity),
-                        "signer": opened.signer, "sequence": opened.header.sequence,
+                        "signer": opened.signer, "sequence": opened.header.sequence, "older_than": older,
                         "sealed": f"{opened.header.sealed:%Y-%m-%dT%H:%M:%SZ}",
                         "bundles": bundles, "locked": unlocked, "actions": wanted})
         return reporting.STATUS[result]
     print(f"trusted: signed by {opened.signer}, sealed {opened.header.sealed:%Y-%m-%d %H:%M} UTC, "
           f"sequence {opened.header.sequence}")
+    if older:
+        print(f"  WARNING: {seen.warning(older)}")
     _show_bundles(bundles, "can be opened", failure)
     _show_locked(unlocked, "can be opened")
     for action in wanted:
@@ -425,9 +437,12 @@ def _launch(args, settings):
                         "mountpoint": record["mountpoint"],
                         **{k: report[k] for k in ("signer", "sequence", "bundles", "actions",
                                                   "hooks")}, "locked": report.get("locked", []),
+                        "older_than": report.get("older_than"),
                         "kept": report.get("kept", [])})
         return reporting.STATUS[result]
     print(f"drive {record['identity']}: signed by {report['signer']}")
+    if report.get("older_than"):
+        print(f"  WARNING: {seen.warning(report['older_than'])}")
     _show_bundles(report["bundles"], "published")
     _show_locked(report.get("locked", []), "opened")
     _show_kept(report.get("kept", []))
@@ -624,6 +639,7 @@ def _published(settings):
             "id": record.get("identity"), "mountpoint": record.get("mountpoint"),
             "running": lock is None, "ready": report.get("done", False),
             "signer": report.get("signer"), "sequence": report.get("sequence"),
+            "older_than": report.get("older_than"),
             "sealed_again": seal and seal == "other", "seal_gone": seal and seal == "gone",
             "problem": report.get("problem", ""), "bundles": report.get("bundles", []),
             "actions": report.get("actions", []), "hooks": report.get("hooks", []),
@@ -713,6 +729,8 @@ def _show_status(drives, others, wrong):
               + ("" if found["running"] else ": LEFT BEHIND, run 'boundvault cleanup'"))
         if found["signer"]:
             print(f"  signed by {found['signer']}, sequence {found['sequence']}")
+        if found["older_than"]:
+            print(f"  WARNING: {seen.warning(found['older_than'])}")
         if found["sealed_again"]:
             print("  SEALED AGAIN since then. To use the new contents: "
                   f"boundvault {shlex.quote(found['mountpoint'])}")

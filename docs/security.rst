@@ -33,9 +33,12 @@ What is protected
 What is not protected
 ---------------------
 
-* **An older seal of the same drive.** Somebody who puts an older set of
-  boundvault's files, that you sealed yourself for that drive, back on it is
-  not noticed.
+* **An older seal of the same drive.** Somebody can put an older set of
+  boundvault's files, that you sealed yourself for that drive, back on it. A computer that has
+  seen a newer one warns you, but uses it: it is genuine, and you may have done it yourself. A
+  computer that has not seen a newer one cannot know. So change a credential at its provider
+  if it must not be used any more. The same warning comes if another computer begins to seal
+  the drive with the number 1; then delete ``~/.local/state/boundvault/seen.json``.
 * **Programs that run as you** while a drive is plugged in. They can read the
   published files and use the SSH agent.
 * **Copies.** Withdrawing removes what boundvault published, not what a
@@ -47,9 +50,14 @@ What is not protected
 * **The computer that seals.** It has every secret: in readable form, or, after
   ``boundvault source encrypt``, for whoever has or guesses the passphrase. A program that
   runs as you can wait until you type it.
+* **Who can write to the source folder, or to a copy that you bring back.** The encryption keeps
+  it secret, not unchanged. Somebody could add a computer of their own to ``hosts/``, or
+  replace a secret by another. ``seal`` lists the host keys that are new to this computer, and
+  ``source put`` refuses a ``source.pub`` that is not the folder's. Other changes are not noticed.
 * **Swap and hibernation without encryption.** Secrets in memory can reach
-  the disk that way. The unlocked host key is kept out of the swap if the system allows it,
-  but not its copies while ``age`` works, and nothing keeps it out of a hibernation image.
+  the disk that way. The process that keeps the unlocked host key, and the ``age`` that it
+  starts, are kept out of the swap if systemd can limit the memory of your services. Other
+  secrets are not, and nothing keeps any of them out of a hibernation image.
 * **A program that runs as you, while the host key is unlocked.** It can have bundles opened,
   and read what is published. It can take the key itself too: ``age`` has it in memory while it
   opens a bundle. The small process that keeps the key makes this harder, not impossible.
@@ -70,7 +78,8 @@ Rules that the program keeps
 * Published files are private (mode 600) and in memory. If ``XDG_RUNTIME_DIR`` is on a disk,
   nothing is published.
 * What is kept to tell whether a drive must be sealed again says nothing about the contents of an
-  encrypted source folder.
+  encrypted source folder. For a bundle with a secret that is only readable there, it is
+  then not known whether the drive must be sealed again.
 
 Not tried yet
 -------------

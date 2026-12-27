@@ -2,7 +2,8 @@
 """The process that keeps this computer's key while it is unlocked, and how to talk to it.
 
 It is started when it is first needed, asks for the passphrase, opens bundles for every program
-of the user and never gives the key away. It ends with `lock`, at the logout, and when a
+of the user and has no request that gives the key away (a program of the user can still take it
+from memory: docs/security.rst). It ends with `lock`, at the logout, and when a
 question is not answered. One thread, since a program that a thread starts dies with it."""
 import contextlib
 import ctypes
@@ -95,7 +96,7 @@ def _start():
     """Have systemd start a keeper. Whether it did shows when it can be reached: another
     program may be faster, and the unit of the one before may not be gone yet."""
     child.run(units.run(UNIT, "boundvault: this computer's key",
-                        ("Type=exec", "LimitCORE=0", "TimeoutStopSec=15"), ["keeper"]))
+                        ("Type=exec", "LimitCORE=0", "MemorySwapMax=0", "TimeoutStopSec=15"), ["keeper"]))
 
 
 def _call(request, data=b"", seconds=60, start=True):

@@ -136,6 +136,7 @@ class Keeper(Unlocking):
         with self.assertRaisesRegex(Refused, "cannot be decrypted"):
             keeper.open_bundle(str(self.path), data[:-1])
         self.assertIn("LimitCORE=0", (self.top / "units").read_text())
+        self.assertIn("MemorySwapMax=0", (self.top / "units").read_text())
         folder = self.box.vault / "state"
         self.assertEqual((folder / "key").stat().st_mode & 0o777, 0o600)
         # The secrets are in no argument, variable, log or file.

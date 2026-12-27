@@ -28,11 +28,14 @@ class PlannedBundle:
     recipients: tuple               #: their age keys
     content: bundle.Bundle          #: items and payloads
     packed: bytes = dataclasses.field(repr=False)   #: the archive, None if not all is known
-    stored: str = ""                #: changes whenever a file of the bundle is written anew
+    #: Changes whenever a file of the bundle is written anew. Empty in an encrypted folder while
+    #: a payload is only readable: whoever has the disk could try guesses at its contents.
+    stored: str = ""
     encrypted: bool = False         #: whether one of its payloads is
     readable: tuple = ()            #: paths of those that anyone with the disk can read
     #: Whether a readable one was touched after its encrypted copy, so that they may differ.
     edited: bool = False
+    keys: tuple = ()                #: (name of a computer, age key) for each that can open it
 
 
 @dataclasses.dataclass(frozen=True)
@@ -87,7 +90,7 @@ def _tables(folder, what, required, optional=()):
         path = os.path.join(folder, entry)
         if not entry.endswith(".toml"):
             raise Refused(f"{path}: only NAME.toml files belong here")
-        name = rules.name(entry[:-5], f"{what} name")
+        name = rules.name(entry[:-5], f"{path}: {what} name")
         result[name] = data = rules.table(_toml(path), path, required, optional)
         for wanted in rules.array(data["bundles"], f"{path}: bundles", 0, rules.MAX_BUNDLES):
             rules.name(wanted, f"{path}: bundle name")
@@ -121,7 +124,7 @@ def places(folder, items, encrypted):
         if entry in ("bundle.toml", UNFINISHED):
             continue
         hidden = encrypted and entry.endswith(ENDING) and entry not in sources
-        name = rules.file_name(entry[:-len(ENDING)] if hidden else entry, f"{folder}: file name")
+        name = rules.file_name(entry[:-len(ENDING)] if hidden else entry, f"{os.path.join(folder, entry)}: file name")
         result.setdefault(name, {})["encrypted" if hidden else "readable"] = \
             os.path.join(folder, entry)
     if encrypted:
@@ -197,11 +200,13 @@ def _bundle(root, name, hosts, encrypted=False, key=None):
         if item.type == "unlock-key" and payloads[item.source] is not None:
             check_unlocking_key(os.path.join(folder, item.source), payloads[item.source],
                                 item.recipient)
+    guessable = encrypted and any("encrypted" not in p for p in found.values())
     return PlannedBundle(name, tuple(sorted(hosts)), tuple(recipients), content, packed,
-                         stored.hexdigest(), any("encrypted" in p for p in found.values()),
+                         "" if guessable else stored.hexdigest(), any("encrypted" in p for p in found.values()),
                          tuple(p["readable"] for p in found.values() if "readable" in p),
                          any(len(p) == 2 and _newer(p["readable"], p["encrypted"])
-                             for p in found.values()))
+                             for p in found.values()),
+                         tuple((h, r) for h in sorted(hosts) for r in hosts[h]["recipients"]))
 
 
 def check_drive(name, data):

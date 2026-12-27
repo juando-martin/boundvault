@@ -86,6 +86,10 @@ class States(unittest.TestCase):
     def test_what_is_wrong_comes_before_green(self):
         self.check(row(used(), source(listed(seal_needed=True, reasons=["cloud changed"]))), "warn", "seal", "cloud changed")
         self.check(row(used(sealed_again=True)), "warn", "reread")
+        self.check(row(used(older_than=7)), "warn", "seal", "older seal", "number 7")
+        self.check(row(used(older_than=7), sealing=False), "warn", "stop", "older seal")
+        self.assertNotEqual(row(used(older_than="7")).mark, "ok")
+        self.check(row(used(older_than=7, sealed_again=True)), "warn", "reread")     # it was put right
         self.check(row(used(problem="the key is not there", key="missing")), "warn", "look", "the key is not")
         self.check(row(used(problem="locked", key="locked")), "warn", "unlock")
         self.check(row(used(ready=False)), "busy", "")
@@ -254,6 +258,9 @@ class Texts(unittest.TestCase):
         bad = {"result": "failed", "error": "gone", "mountpoint": "/b"}
         self.assertEqual(model.seal_results(good, 1)[0], "Sealed")
         self.assertEqual(model.seal_results(bad, 1)[0], "Not sealed")
+        new = {**good, "new_keys": [{"name": "printer", "recipient": "age1x"}]}
+        self.assertNotIn("printer", model.seal_results(new, 1, shown={"age1x"})[1][0][2])
+        self.assertIn("printer", model.seal_results(new, 1)[1][0][2])
         self.assertEqual(model.seal_results({"result": "failed", "drives": [good, bad]}, 2)[0], "1 of 2 sealed")
         self.assertIn("Nothing was changed", model.seal_results({"result": "cancelled"}, 1)[0])
         self.assertEqual(model.seal_results({"result": "cancelled", "drives": [good, {"result": "cancelled"}]}, 2)[0],

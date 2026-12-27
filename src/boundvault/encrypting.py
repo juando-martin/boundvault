@@ -3,6 +3,8 @@
 
 Every payload is an age file for the source key. Its public half is enough to
 store one, and the passphrase opens the private half."""
+import collections
+import json
 import os
 
 from . import (Different, Exists, NoPassphrase, Refused, agecrypt, bundle, child, files, rules,
@@ -10,6 +12,8 @@ from . import (Different, Exists, NoPassphrase, Refused, agecrypt, bundle, child
 
 #: The source key's public half.
 PUBLIC = "source.pub"
+#: In the state folder: the public halves that a passphrase was seen to belong to, by folder.
+CHECKED = "source-keys.json"
 
 
 def _path(root, name):
@@ -51,17 +55,84 @@ def ask_new(what, terminal=True):
     return first
 
 
-def unlock(root, passphrase):
+def _checked(state):
+    try:
+        with open(os.path.join(state, CHECKED), encoding="utf-8") as file:
+            found = json.load(file)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def _remember(root, state, public):
+    place = os.path.realpath(root)
+    with files.exclusive(state, "source-keys.lock"):    # `seal` does not hold source.lock
+        known = _checked(state)
+        if known.get(place) == public:
+            return
+        files.replace(os.path.join(state, CHECKED), json.dumps({**known, place: public}, indent=1).encode())
+
+
+def _checked_recipient(root, state, terminal):
+    """`recipient`, if it is known to belong to the passphrase: whoever can write to the folder,
+    or to a copy that was brought back, could have put another one there and read what is stored
+    from then on. The passphrase is asked for if this folder is new here."""
+    public, known = recipient(root), _checked(state).get(os.path.realpath(root))
+    if known is None:
+        public = _opened(root, state, ask(root, "to check its public key", terminal))[1]
+    elif known != public:
+        raise Refused(f"{_path(root, PUBLIC)} is not the key that was there before, so nothing was "
+                      "stored. If you changed it yourself, delete "
+                      f"{os.path.join(state, CHECKED)}: the passphrase then shows whether it is right")
+    return public
+
+
+def _encrypted_payload(folder, name):
+    """The path of an encrypted payload of a bundle, in a folder that is not `encrypted`, or None."""
+    try:
+        items, found = folder.places(name, False)
+    except (Refused, OSError):
+        return None                     # its own fault, which does not stop the others
+    sources = {i["source"] for i in items if isinstance(i, dict) and isinstance(i.get("source"), str)} \
+        if isinstance(items, list) else set()
+    return next((found[f"{one}{source.ENDING}"]["readable"] for one in sorted(sources)
+                 if f"{one}{source.ENDING}" in found and f"{one}{source.ENDING}" not in sources), None)
+
+
+def _need_key(root, state, folder):
+    """Refused if the folder was encrypted and its key has gone: a secret would be readable."""
+    known = os.path.lexists(_path(root, PUBLIC)) or os.path.realpath(root) in _checked(state)
+    for name in () if known else folder.bundle_names():
+        sign = _encrypted_payload(folder, name)
+        if sign:
+            raise Refused(f"{sign} looks like a secret of an encrypted folder, but {source.KEY} is "
+                          "missing, so the secret would be stored readable: bring that file back. If "
+                          f"{os.path.basename(sign)} is a file of your own, move it out of bundles/")
+    if known:
+        raise Refused(f"{_path(root, source.KEY)} is missing, so the secret would be stored "
+                      "readable: bring that file back. To begin again without it, delete "
+                      f"{PUBLIC}, all files *{source.ENDING} in bundles/ and "
+                      f"{os.path.join(state, CHECKED)}")
+
+
+def unlock(root, state, passphrase):
     """The private half of the source key, as an age identity."""
+    return _opened(root, state, passphrase)[0]
+
+
+def _opened(root, state, passphrase):
+    """(the private half, the public half that belongs to it), and remember the latter."""
     path = _path(root, source.KEY)
     identity = agecrypt.decrypt_with_passphrase(
         _read(path, agecrypt.MAX_WITH_PASSPHRASE), passphrase, (path, "the source folder"))
-    if agecrypt.public_half(identity) != recipient(root):
+    public = agecrypt.public_half(identity)
+    if public != recipient(root):
         raise Refused(f"{_path(root, PUBLIC)} does not belong to {path}")
-    return identity
+    _remember(root, state, public)
+    return identity, public
 
 
-def _make(root, passphrase):
+def _make(root, state, passphrase):
     """A source key. Its private half gets its name last, and only if it opens."""
     status, identity, _ = child.run(["age-keygen"])
     if status:
@@ -69,6 +140,7 @@ def _make(root, passphrase):
     data = agecrypt.encrypt_with_passphrase(identity, passphrase)
     _store(root, PUBLIC, agecrypt.public_half(identity).encode() + b"\n")
     _store(root, source.KEY, data)
+    _remember(root, state, recipient(root))
     return identity
 
 
@@ -117,11 +189,11 @@ def encrypt(root, state, terminal=True, delete=False):
             raise Refused(f"not encrypted yet: {', '.join(missing)}. Run 'boundvault source "
                           "encrypt' first")
         if created:
-            key = _make(root, ask_new(f"the source folder {root}", terminal))
+            key = _make(root, state, ask_new(f"the source folder {root}", terminal))
         else:
-            key = unlock(root, ask(root, "to delete the readable copies" if delete else
+            key = unlock(root, state, ask(root, "to delete the readable copies" if delete else
                                    "to encrypt what is readable", terminal))
-        to, new, deleted, remaining = recipient(root), [], [], []
+        to, new, deleted, remaining, linked = recipient(root), [], [], [], []
         both = [p for all_ in found.values() for p in all_.values() if len(p) == 2]
         compared = [_compare(place, key) for place in both]
         for name, payloads in found.items():
@@ -132,12 +204,16 @@ def encrypt(root, state, terminal=True, delete=False):
         folder.key = key
         sealing.carry_over(state, {n: folder.bundle(n) for n in found})
         if delete:
+            info = {p["readable"]: os.lstat(p["readable"]) for p in both}
+            names = collections.Counter((one.st_dev, one.st_ino) for one in info.values())
             for place, data in zip(both, compared):
                 path = place["readable"]
                 if _read(path) != data:
                     raise Different(f"{path} was changed just now, so it was not deleted")
                 if os.path.islink(path):
                     remaining.append(os.path.realpath(path))
+                elif info[path].st_nlink > names[info[path].st_dev, info[path].st_ino]:
+                    linked.append(path)
                 os.unlink(path)
                 deleted.append(path)
             for name in found:              # what a call that was interrupted left, readable
@@ -151,10 +227,10 @@ def encrypt(root, state, terminal=True, delete=False):
     def shown(paths):
         return [os.path.relpath(p, root) for p in paths]
     return {"created": created, "encrypted": shown(new), "deleted": shown(deleted),
-            "readable": shown(readable), "remaining": remaining}
+            "readable": shown(readable), "remaining": remaining, "linked": shown(linked)}
 
 
-def put(root, state, name, payload, data, replace=False):
+def put(root, state, name, payload, data, replace=False, terminal=True):
     """Store `data` as a payload of bundle `name`; encrypted if the folder is."""
     payload = rules.file_name(payload, "payload name")
     if payload in ("bundle.toml", source.UNFINISHED):
@@ -166,6 +242,8 @@ def put(root, state, name, payload, data, replace=False):
     with source.changing(state):
         folder = source.read(root)
         items, found = folder.places(name, folder.encrypted)
+        if not folder.encrypted:
+            _need_key(root, state, folder)
         where = _path(root, os.path.join("bundles", name))
         place = found.get(payload, {})
         if place and not replace:
@@ -185,14 +263,14 @@ def put(root, state, name, payload, data, replace=False):
                 source.check_unlocking_key(payload, data, item.get("recipient"))
         if folder.encrypted:
             stored = _store(where, payload + source.ENDING,
-                            agecrypt.encrypt(data, [recipient(root)]))
+                            agecrypt.encrypt(data, [_checked_recipient(root, state, terminal)]))
         else:
             stored = _store(where, payload, data)
     return {"stored": os.path.relpath(stored, root), "encrypted": folder.encrypted,
             "replaced": bool(place), "used": bool(uses)}
 
 
-def new_key(root, state, name, bundle_name):
+def new_key(root, state, name, bundle_name, terminal=True):
     """Make the unlocking key `name` in a bundle, which is made too if there is none.
     Its private half goes from age-keygen's pipe into the encryption."""
     rules.name(name, "name of the key")
@@ -201,6 +279,7 @@ def new_key(root, state, name, bundle_name):
     with source.changing(state):
         folder = source.read(root)
         if not folder.encrypted:
+            _need_key(root, state, folder)
             raise Refused("the key would be readable: run 'boundvault source encrypt' first")
         where = _path(root, os.path.join("bundles", bundle_name))
         path, text = os.path.join(where, "bundle.toml"), b""
@@ -217,6 +296,7 @@ def new_key(root, state, name, bundle_name):
             raise Exists(f"bundle {bundle_name} has {payload} already. If an earlier call was "
                          "interrupted, delete that file")
         _check_name(payload, found)
+        to = _checked_recipient(root, state, terminal)
         status, identity, _ = child.run(["age-keygen"])
         if status:
             raise Refused("age-keygen could not make a key")
@@ -235,7 +315,7 @@ def new_key(root, state, name, bundle_name):
         bundle.check([*items, item], {**dict.fromkeys(found), payload: identity})
         os.makedirs(where, mode=0o700, exist_ok=True)
         stored = _store(where, payload + source.ENDING,
-                        agecrypt.encrypt(identity, [recipient(root)]))
+                        agecrypt.encrypt(identity, [to]))
         _store(where, "bundle.toml", text)      # last: only now the key is one of the bundle
     return {"name": name, "bundle": bundle_name, "recipient": public,
             "stored": os.path.relpath(stored, root), "created": created}

@@ -195,6 +195,10 @@ written, or the drive is full, the new files are deleted and the earlier seal st
 asks the kernel to read from the drive for this and not from memory, but cannot force it, and a
 drive can answer from a memory of its own.
 
+``NEW KEYS`` lists the host keys that this computer has not sealed for before; drives that you
+took off the list do not count, so after a change of your only drive all are new. If one is not of
+a computer that you added, stop: somebody changed the source folder, and could open the drive.
+
 Do not pull the drive before you see ``sealed and read back``. While ``seal``
 waits for the passphrase the drive cannot be unmounted.
 
@@ -211,6 +215,8 @@ JSON:
 * ``dry_run``: whether it was one.
 * ``drive``: ``id``, ``serial``, ``fs_uuid`` and ``name``.
 * ``bundles``: ``name``, ``hosts`` and ``items`` (texts for people).
+* ``new_keys``: the host keys under ``NEW KEYS``, without this computer's own. Each
+  has ``name``, the computer it is listed for, and ``recipient``.
 * ``actions``: a list of names.
 * ``sequence`` and ``sealed`` (the time): both null after a dry run.
 * ``contents_checked``: false if the contents of encrypted files were not looked at.
@@ -351,7 +357,9 @@ copy that needs neither this computer nor a drive: :ref:`passphrase-place`.
 ``--delete-readable``
    The second step: ask for the passphrase, compare everything once more, and
    delete the readable files. If one differs, nothing is deleted. Of a link only
-   the link is deleted, and the file that stays readable is named. What an
+   the link is deleted, and the file that stays readable is named. If a file had another name
+   on the disk (a hard link), that is said too: find it with ``find -samefile`` before you
+   delete, as its contents stay readable there. What an
    interrupted ``source put`` left unfinished is deleted too.
 
 ``--source DIR``
@@ -367,7 +375,8 @@ Drives need not be sealed again because of this.
 
 JSON: ``created``, true if the folder's key was made now; ``encrypted`` and
 ``deleted``, what was done; ``readable``, the readable files that are still
-there; ``remaining``, the files to which deleted links pointed.
+there; ``remaining``, the files to which deleted links pointed; ``linked``, the deleted
+files that had another name on the disk.
 
 boundvault source put
 ---------------------
@@ -377,8 +386,12 @@ boundvault source put
    boundvault source put [--replace] [--source DIR] [--json] BUNDLE NAME [FILE]
 
 Stores FILE, or standard input, as the secret NAME of a bundle. In an encrypted
-source folder it is encrypted, and that needs no passphrase. In another one it
-is stored readable, and the command says so.
+source folder it is encrypted. In another one it is stored readable, and the
+command says so.
+
+The passphrase of an encrypted folder is asked for only the first time that this computer uses
+the folder, to check that ``source.pub`` belongs to it. After that it is refused if
+``source.pub`` is another one, or if ``source.key`` has gone.
 
 ``BUNDLE``
    The name of the bundle.
@@ -412,7 +425,7 @@ boundvault source new-key
 
 Makes an unlocking key, puts it into a bundle and shows its public half. The
 private half is encrypted at once and never readable on the disk, so the source
-folder must be encrypted. Seal the drives that are to bring it afterwards.
+folder must be encrypted. The passphrase is asked for as in ``source put``. Seal the drives that are to bring it afterwards.
 
 ``NAME``
    The name of the key. Computers register their files with it.
@@ -450,7 +463,7 @@ publishes and writes nothing, so it is the way to try a drive.
 The exit status tells whether this computer can open what is for it.
 
 JSON: ``drive`` with ``id``, ``serial`` and ``fs_uuid``; ``signer``,
-``sequence`` and ``sealed``; ``bundles``, each with ``name``, ``state``,
+``sequence``, ``older_than`` as in ``status``, and ``sealed``; ``bundles``, each with ``name``, ``state``,
 ``problem``, ``items`` (texts for people) and ``files`` (where it would put
 files; also empty when the bundle cannot be opened, so look at ``state``
 first); ``actions``, each with ``name``, ``registered`` and ``error``.
@@ -500,7 +513,7 @@ reason ``resealed``, also when you run ``start`` by hand.
 ``--json``
    Print JSON. Needs ``--wait``.
 
-JSON: ``id``, ``mountpoint``, ``signer``, ``sequence``; ``bundles`` as in
+JSON: ``id``, ``mountpoint``, ``signer``, ``sequence`` and ``older_than`` as in ``status``; ``bundles`` as in
 ``inspect``, without ``files``; ``actions``, each with ``name``,
 ``registered``, ``status`` (the program's exit status, null if none ran or it
 did not finish) and ``error``; ``hooks``, each with ``program``, ``status`` and
@@ -672,6 +685,8 @@ missing, or that has nothing for this computer, is in use too. Each has:
 * ``running``: whether its service runs.
 * ``ready``: whether everything was published and the programs ran.
 * ``signer`` and ``sequence``: who signed it, and the number of the seal.
+* ``older_than``: the highest number that this computer has seen on the drive, if it is higher
+  than ``sequence``: somebody put an older seal back. Else null.
 * ``sealed_again``: whether the drive has another seal now, null if that cannot be told.
 * ``seal_gone``: whether nothing is sealed on it any more, null if that cannot be told.
   ``sealed_again`` is false then.

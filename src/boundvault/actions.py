@@ -55,7 +55,7 @@ def parse(name, data):
         raise Refused(f"{what} has neither arrived nor withdrawing")
     for run in runs.values():
         if not os.path.isabs(run[0]):       # the services have a PATH of their own
-            raise Refused(f"{what}: {run[0][:60]!r} must be the program's absolute path")
+            raise Refused(f"{what}: the program must be given by its absolute path")
     return Action(name, timeout=rules.integer(data.get("timeout", 120), 1, 3600,
                                               f"{what}: timeout"), **runs)
 

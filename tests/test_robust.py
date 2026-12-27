@@ -4,6 +4,7 @@ a terminal that closes, a drive that does not keep what it is given."""
 import errno
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -265,6 +266,29 @@ class Messages(World):
             for start in range(15, 60, 5):
                 self.assertNotIn(secret[start:start + 12].lower(), out.lower())
             self.write(path, path.read_text().replace(value, self.recipient))
+
+    def test_secret_in_the_wrong_place_is_not_quoted(self):
+        path = self.config / "config.toml"
+        text = path.read_text()
+        for wrong in (re.sub("(?m)^identity = .*", f'identity = ["{SECRET}"]', text),
+                      re.sub('(?m)^type = "file"', f'type = "{SECRET}"', text),
+                      text + f'[locked."{SECRET}!"]\nkey = "x"\n',
+                      text + f'[actions."{SECRET}!"]\narrived = ["/x"]\n'):
+            with self.subTest(wrong[-60:]):
+                self.assertNotEqual(wrong, text)
+                path.write_text(wrong)
+                for command in ("inspect", "seal", "status"):
+                    self.assertNotIn(SECRET, self.run_cli(command, *([] if command == "status" else [self.mount]))[1])
+
+    def test_secret_as_a_name_in_the_source_folder(self):
+        secret = "hunter2secret"
+        for text in (f'recipients = ["{self.recipient}"]\nbundles = ["{secret}!"]\n',
+                     f'recipients = ["{self.recipient}"]\nbundles = []\n{secret} = "x"\n'):
+            with self.subTest(text):
+                self.write(self.root / "hosts/laptop.toml", text)
+                out = self.run_cli("seal", self.mount)[1]
+                self.assertIn("laptop.toml", out)
+                self.assertNotIn(secret, out)
 
     def test_a_number_that_is_too_long(self):
         self.seal()

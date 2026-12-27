@@ -36,8 +36,9 @@ RESERVED = frozenset({"env", "journal", "state", "locks"})
 
 
 def _match(pattern, value, what):
+    """`value`, if it is one. It is never quoted: it may be a secret in the wrong place."""
     if not isinstance(value, str) or not pattern.fullmatch(value):
-        raise Refused(f"{what} is not valid: {str(value)[:60]!r}")
+        raise Refused(f"{what} is not valid")
     return value
 
 
@@ -126,7 +127,10 @@ def table(value, what, required, optional=()):
     if missing:
         raise Refused(f"{what}: missing {', '.join(sorted(missing))}")
     if unknown:
-        raise Refused(f"{what}: unknown {', '.join(repr(k[:40]) for k in sorted(unknown))}")
+        # Quoted only if it looks like a mistyped name, and not like a secret in the wrong place.
+        names = [repr(k) for k in sorted(unknown) if re.fullmatch(r"[a-z_-]{1,20}", k)]
+        raise Refused(f"{what}: unknown {', '.join(names) or 'entry'}; it can have "
+                      f"{', '.join(sorted({*required, *optional}))}")
     return value
 
 

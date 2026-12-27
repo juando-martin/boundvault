@@ -208,6 +208,13 @@ source = "key"
 
     public_blob = property(lambda self: self.public(self.backup)[1])
 
+    def lock_agent(self, option):
+        """Lock (-x) or unlock (-X) the SSH agent with a passphrase."""
+        self.script("says-word", "echo word")
+        subprocess.run(["ssh-add", option], check=True, capture_output=True, start_new_session=True,
+                       env={**os.environ, "SSH_AUTH_SOCK": self.box.env["SSH_AUTH_SOCK"], "DISPLAY": ":none",
+                            "SSH_ASKPASS": f"{self.bin}/says-word", "SSH_ASKPASS_REQUIRE": "force"})
+
 
 class Publishing(Published):
     # -- one drive -------------------------------------------------------------
@@ -460,6 +467,56 @@ class Publishing(Published):
     def shown(self):
         [found] = json.loads(self.box.command("status", "--json"))["drives"]
         return found
+
+    def test_older_seal(self):
+        """Put back by somebody: used, but told."""
+        old = self.top / "old"
+        shutil.copytree(self.mount / "boundvault", old)
+
+        def put_back():
+            shutil.rmtree(self.mount / "boundvault")
+            shutil.copytree(old, self.mount / "boundvault")
+        self.box.command("seal", str(self.mount))
+        put_back()
+        self.assertEqual(json.loads(self.box.command("inspect", "--json", str(self.mount)))["older_than"], 2)
+        (self.box.top / "state/boundvault/seen.json").unlink()         # as on a computer that did not seal it
+        self.assertIsNone(json.loads(self.box.command("inspect", "--json", str(self.mount)))["older_than"])
+        self.box.command("seal", str(self.mount))
+        (self.box.top / "state/boundvault/seen.json").unlink()
+        service = self.up()
+        self.assertIsNone(self.shown()["older_than"])
+        self.box.set_mounts(one=None)
+        self.assertNotIn("OLDER", self.box.end(service))
+        put_back()
+        service = self.up(arrivals=2)
+        found = self.shown()
+        self.assertEqual((found["sequence"], found["older_than"]), (1, 3))
+        self.assertIn("OLDER SEAL", self.box.command("status"))
+        self.assertIn("sync/rclone.conf", self.box.files())
+        self.box.set_mounts(one=None)
+        self.assertIn("OLDER SEAL", self.box.end(service))
+
+    def test_seal_after_an_older_seal_puts_it_right(self):
+        """Also on a computer that took over and began at 1, but had seen the drive before."""
+        path = self.state / "seen.json"
+        path.write_text(json.dumps({str(DRIVE): 40}))
+        (self.state / "sequences.json").unlink()
+        shutil.rmtree(self.mount / "boundvault")
+        self.seal()
+        self.assertEqual(json.loads(path.read_text()), {str(DRIVE): 41})
+        self.assertNotIn("OLDER", self.run_cli("inspect", self.mount)[1])
+        path.write_text(json.dumps({str(DRIVE): 2 ** 53}))      # from a leaked signing key
+        self.seal()
+        self.assertIn("seen.json", self.run_cli("inspect", self.mount)[1])
+
+    def test_numbers_that_cannot_be_kept(self):
+        """A drive is used whatever becomes of them."""
+        (self.box.top / "state/boundvault/seen.json").unlink(missing_ok=True)
+        (self.box.top / "state/boundvault/seen.json").mkdir(parents=True)
+        service = self.up()
+        self.assertIsNone(self.shown()["older_than"])
+        self.box.set_mounts(one=None)
+        self.box.end(service)
 
     def test_signer_taken_out(self):
         """Without any command, as JOINING-AND-RECOVERY.md promises."""
@@ -1060,6 +1117,96 @@ class Publishing(Published):
         socket.with_name("hidden").rename(socket)
         self.box.command("cleanup")
         self.box.assert_empty()
+
+    def test_locked_agent_keeps_the_record(self):
+        """It shows no key and removes none, but has them all once it is unlocked."""
+        service = self.up()
+        self.lock_agent("-x")
+        self.box.set_mounts(one=None)
+        self.assertIn("agent is locked", self.box.end(service, status=1))
+        self.box.command("cleanup", status=1)
+        self.lock_agent("-X")
+        self.assertIn(self.public_blob, self.box.keys())
+        self.box.command("cleanup")
+        self.box.assert_empty()
+
+    def test_key_that_a_locked_agent_did_not_take(self):
+        """It may be there as the user's own: it stays, and nothing is recorded of it."""
+        env = {**os.environ, "SSH_AUTH_SOCK": self.box.env["SSH_AUTH_SOCK"]}
+        subprocess.run(["ssh-add", "-q", self.top / "backup"], check=True, capture_output=True, env=env)
+        self.lock_agent("-x")
+        service = self.up()
+        self.box.set_mounts(one=None)
+        out = self.box.end(service, status=1)               # the key could not be published
+        self.assertIn("did not take the key", out)
+        self.assertNotIn("cannot withdraw", out)
+        self.box.command("cleanup")
+        self.lock_agent("-X")
+        self.box.command("cleanup")
+        self.assertIn(self.public_blob, self.box.keys())
+
+    def test_key_that_the_user_removed(self):
+        """An empty agent that is not locked: nothing is left to do, and nothing of ours stays."""
+        service = self.up()
+        subprocess.run(["ssh-add", "-q", "-D"], check=True, capture_output=True,
+                       env={**os.environ, "SSH_AUTH_SOCK": self.box.env["SSH_AUTH_SOCK"]})
+        self.box.set_mounts(one=None)
+        self.box.end(service)
+        self.box.assert_empty()
+
+    def full_memory(self):
+        return mock.patch.object(state.Runtime, "write", side_effect=OSError(28, "No space left on device"))
+
+    def left_behind(self):
+        """A published file whose service has gone, in this process."""
+        runtime = state.Runtime(str(self.state))
+        publisher = publishing.Publisher(runtime, state.drive_key(DRIVE))
+        publisher._place("file:left/secret", b"S", lambda: publisher._write_file("left/secret", b"S"))
+        return runtime, pathlib.Path(runtime.folder)
+
+    def test_note_of_a_crash_does_not_hold_up_a_cleanup(self):
+        runtime, folder = self.left_behind()
+        with runtime.shared() as shared:
+            shared.state["crashed"] = {"0" * 16: ["1", "2", "3"]}
+            shared.save()
+        with self.full_memory():
+            self.run_cli("cleanup")
+        self.assertFalse((folder / "left").exists())
+
+    def test_crash_that_cannot_be_noted(self):
+        runtime, folder = self.left_behind()
+        key = state.drive_key(DRIVE)
+        with runtime.shared() as shared:
+            shared.state["drives"][key] = {"identity": str(DRIVE), "mountpoint": str(self.mount), "hooks": [],
+                                           "mount": watching.mount(str(self.mount)), "pid": 0, "started": ""}
+            shared.save()
+        with self.full_memory():
+            self.run_cli("cleanup", "--drive", key)
+        self.assertFalse((folder / "left").exists())
+
+    def test_killed_while_a_variable_is_removed_in_place(self):
+        """With a full memory. Nothing of it may stay: no name matches the end of a line."""
+        runtime, folder = self.left_behind()
+        publisher = publishing.Publisher(runtime, state.drive_key(DRIVE))
+        publisher._place("env:A", b"", lambda: publisher._set_variable("A", SECRET))
+        with open(folder / "env", "a", encoding="utf-8") as file:
+            file.write("MINE=1\n")                  # the user's own
+
+        def killed(*args, **options):
+            file = open(*args, **options)
+            if args[1:] != ("r+b",):
+                return file
+            stand_in = mock.MagicMock(wraps=file)
+            stand_in.__enter__.return_value = stand_in
+            stand_in.__exit__.side_effect = lambda *_: file.close()
+            stand_in.truncate.side_effect = KeyboardInterrupt
+            return stand_in
+        with self.full_memory(), mock.patch.object(publishing, "open", killed, create=True), \
+                self.assertRaises(KeyboardInterrupt):
+            publisher._set_variable("A", None)
+        self.assertEqual((folder / "env").read_text().split(), ["MINE=1"])
+        publisher._set_variable("B", "two")
+        self.assertEqual((folder / "env").read_text(), 'MINE=1\nB="two"\n')
 
     def test_links_in_the_runtime_folder_are_not_followed(self):
         outside = self.top / "outside"

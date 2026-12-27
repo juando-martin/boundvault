@@ -49,6 +49,8 @@ def _changed(record, planned):
         old, salt = record["bundles"][planned.name], record["salt"]
         if planned.packed is not None and "digest" in old:
             return old["digest"] != sealing.digest(salt, planned.packed)
+        if not planned.stored:
+            return None
         changed = old["stored"] != sealing.digest(salt, planned.stored.encode())
         return None if planned.edited and not changed else changed
     except (KeyError, TypeError, ValueError):

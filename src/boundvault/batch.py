@@ -71,6 +71,7 @@ class Outcome:
     mountpoint: str                 #: as it was given
     identity: drive.Identity = None     #: once it is known
     plan: source.Plan = None        #: what it carries, once that is checked
+    new_keys: list = dataclasses.field(default_factory=list)    #: as `sealing.new_keys` has them
     new: object = None              #: the new header, if it was sealed
     error: BaseException = None     #: why it was not
     in_use: bool = False            #: whether this computer has earlier contents in use
@@ -83,10 +84,10 @@ class Outcome:
 
 
 def seal(mountpoints, expected, root, key, settings, *, steps, dry_run=False, terminal=True,
-         show=lambda plan: None):
+         show=lambda one: None):
     """An Outcome for each mount point. If one of them is refused in the check, none is sealed;
     later a failure of one does not stop the others. `expected` has a SERIAL:FS_UUID or None
-    for each. `show` gets every plan before anything is asked."""
+    for each. `show` gets every Outcome before anything is asked."""
     outcomes = [Outcome(place) for place in mountpoints]
     try:
         with steps, contextlib.ExitStack() as held:
@@ -127,10 +128,12 @@ def _seal(outcomes, expected, root, key, settings, held, steps, dry_run, termina
             raise Refused("this drive was given twice, or two drives have the same identity")
         seen.add(one.identity)
         one.plan = source.plan(root, one.identity)
+        one.new_keys = sealing.new_keys(settings.state, one.plan, settings.recipients,
+                                         source.names(root))
     if not _check(outcomes, look):
         return
     for one in outcomes:
-        show(one.plan)
+        show(one)
     if dry_run:
         return
     if not key:
@@ -146,10 +149,14 @@ def _seal(outcomes, expected, root, key, settings, held, steps, dry_run, termina
         signing.own_signers(key)            # what is missing is said before asking
         steps.at("passphrase", place)
         passphrase = encrypting.ask(root, purpose, terminal)
-        opened = encrypting.unlock(root, passphrase)
+        opened = encrypting.unlock(root, settings.state, passphrase)
 
         def reread(one):
+            shown = {b.name: b.keys for b in one.plan.bundles}
             one.plan = source.plan(root, one.identity, opened)
+            if {b.name: b.keys for b in one.plan.bundles} != shown:
+                raise Refused("who can open the bundles changed meanwhile, so it is not what was "
+                              "shown: look at it again")
         if not _check(outcomes, reread):
             return
     if not single:                          # ssh-keygen would ask for every drive

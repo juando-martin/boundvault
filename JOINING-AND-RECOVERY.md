@@ -247,6 +247,8 @@ nothing on the old one.
 4. **Old computer stolen: change all credentials**, and do step 1 of [3](#3-a-computer-leaves) for it.
 5. On T: [seal every stick](#seal-every-stick). `inspect` must say `signed by` and T's name.
 6. On every computer: delete the old line from `allowed_signers`, then try each stick once more.
+   If one warns of an OLDER SEAL, T began to count again at 1: delete
+   `~/.local/state/boundvault/seen.json` there.
 7. On the old computer, if you have it: delete `~/boundvault-source`, `~/.config/boundvault/boundvault_sign` and the
    `[seal]` part of its `config.toml`. It can still open the sticks like any other computer;
    if it must not, do [3](#3-a-computer-leaves).
@@ -280,6 +282,10 @@ To bring it back, put the file into the home folder of a computer that has no
 umask 077
 cd ~ && age -d ~/boundvault-source.tar.gz.age | tar -xz && chmod 700 boundvault-source
 ```
+
+The passphrase keeps the copy secret, but does not show whether somebody replaced it by another.
+At the next `boundvault seal --dry-run MOUNTPOINT` compare what is listed under `NEW KEYS` with
+the public keys of your computers.
 
 ## If the source folder is encrypted
 
@@ -316,6 +322,7 @@ do steps 1 to 3 of [4](#4-the-signing-key-is-lost-or-leaked) for it too, as "los
    umask 077
    cp -a ~/boundvault-source ~/old-source
    cd ~/boundvault-source && rm source.key source.pub bundles/*/*.age
+   rm -f ~/.local/state/boundvault/source-keys.json    # else boundvault misses the old key
    ```
 
 3. An unlocking key cannot be put back: nobody has it in readable form. So take every item with

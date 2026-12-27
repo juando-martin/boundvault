@@ -53,7 +53,7 @@ boundvault/ssh-backup-9c2e.age   manifest + item payloads
 - **Header** (cleartext, signed): format version; the drive identity it is
   bound to (disk serial + filesystem UUID), against copying valid bundles
   to another stick; a sequence number, raised by every seal (stored from
-  the first version; hosts do not enforce it yet); and for each bundle its
+  the first version; a host warns of a lower one than it has seen); and for each bundle its
   name, file name, recipients (public) and sha256.
 - **One file for header and signature:** the TOML text followed by one
   armoured SSH signature block over exactly the bytes before it. Replacing
@@ -63,8 +63,8 @@ boundvault/ssh-backup-9c2e.age   manifest + item payloads
   ignores the others. One bundle is the normal start; split only when hosts
   need different secrets.
   - One header covers all of them, so a removed or swapped bundle is
-    detected. Replaying a complete older set is not, until the sequence
-    number is enforced.
+    detected. Replaying a complete older set only gives a warning, where
+    a newer one was seen (11).
   - Names are lowercase letters, digits and hyphens. They are readable on a
     lost drive, so they should be neutral; `seal` says so.
   - Two bundles of a drive may not publish the same destination or
@@ -962,7 +962,7 @@ source folder; each host while it runs; age, OpenSSH, systemd, the kernel.
 | Forged or altered header | Refused before anything in it is used |
 | Bundle altered, removed or swapped | Detected by hash and skipped; `arrived` still runs |
 | Valid files copied to another stick | Refused by the binding, unless the copy also imitates the UUID and serial |
-| Older complete set replayed | **Not detected** until sequence numbers are enforced: old secrets could be published again, but only ones the owner once sealed for that drive |
+| Older complete set replayed | **A warning, not a refusal,** on a host that has seen a higher sequence number (`seen.json`): the owner may have put it back, and another computer that takes over an emptied drive starts at 1. Old secrets can be published again, but only ones the owner once sealed for that drive |
 | Hostile file system content (links, huge files, odd names) | Limits and checks of 3.1 and 5.1. The kernel's file system driver has read the drive before boundvault is asked |
 | Request or signature planted while joining | Refused, as long as the codes are compared with the other screen (9.2) |
 | Host removed or compromised | It keeps what it could read: rotate those bundles' secrets. Other bundles are not exposed |
@@ -982,7 +982,11 @@ source folder; each host while it runs; age, OpenSSH, systemd, the kernel.
 - A consumer that keeps a copy. Withdrawal removes what boundvault
   published, not what others have read.
 - A stolen signing key: every host that trusts it accepts what it signs, and
-  runs the actions registered there.
+  runs the actions registered there. Where a shell or a service loads `env`, it
+  can also run a program of its own: variables such as `BASH_ENV` name a file.
+- Whoever can write to the source folder, or to a copy that is brought back:
+  encryption does not show a change. `seal` lists the recipients that no
+  earlier seal on this computer had (`new_keys`), so that an added computer is seen.
 - A compromised sealing computer, which holds every secret in the clear.
 - A host key file, read together with that host's disk when the disk is not
   encrypted.
@@ -998,7 +1002,8 @@ source folder; each host while it runs; age, OpenSSH, systemd, the kernel.
 
 Later, not needed for the first version:
 
-- Enforcing the sequence number across several hosts and re-sealed drives.
+- Refusing a lower sequence number, not only warning (11), and telling the hosts
+  that have not seen the higher one.
 - TPM: how an identity made by another computer's TPM fails, and how
   quickly.
 
@@ -1247,7 +1252,12 @@ bundles/cloud/rclone.conf.age   a payload; `source = "rclone.conf"` stays as it 
   and their places stay readable, so `source show` and `source apply` work
   without the passphrase.
 - **Adding or replacing a secret needs no passphrase,** as the public half is
-  enough. Only `seal`, the migration and recovery by hand open
+  enough, once this computer has seen that it is the right one. Whoever can write
+  to the folder, or to a copy that is brought back, could put their own there and
+  read what is stored from then on. So `source-keys.json` in the state folder
+  has the public half of each folder that the passphrase has opened. `put` and
+  `new-key` ask for it once if there is none, and refuse another one, or a
+  folder whose `source.key` has gone. Otherwise only `seal`, the migration and recovery by hand open
   anything.
 - **age does it all,** without boundvault: `age -d source.key | age -d -i -
   bundles/cloud/rclone.conf.age`. Tried with age 1.0.0 and 1.2.1.
@@ -1261,7 +1271,9 @@ false in JSON.
 
 **Must it be sealed again?** Each seal also records a digest of the payload files
 as they are stored, and for a bundle with encrypted payloads only that: a digest of its
-contents would let a thief of the disk guess a weak secret without the passphrase. If they and `bundle.toml` are the same, the contents are. A
+contents would let a thief of the disk guess a weak secret without the passphrase. The same
+goes for the digest of a payload that is only readable, so a bundle that has one gets none, and
+whether it changed is not known. If they and `bundle.toml` are the same, the contents are. A
 change of `bundle.toml` that only touches a comment counts too. A
 secret that was stored again with the same contents counts as changed: that costs
 a seal, and never hides one. For the older record see the migration.
@@ -1280,7 +1292,8 @@ boundvault source new-key NAME BUNDLE [--json]
   over, so that drives need not be sealed because of it.
 - **`encrypt --delete-readable`** is the explicit second step. It asks for the
   passphrase, opens and compares each once more, and deletes only what is equal.
-  Of a link it deletes the link and names the file that stays readable. It says
+  Of a link it deletes the link and names the file that stays readable. It names files
+  that had a second hard link too. It says
   that backups, snapshots and the disk's free space can still have the old
   contents: only a changed credential is surely safe.
 - **Between the two,** a payload is there twice. `source show` lists the readable

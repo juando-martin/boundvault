@@ -81,6 +81,8 @@ Sealing changes only the drive. If this computer has it in use, it goes on with 
 .PP
 The new files are read back before the earlier seal is given up. If one is not as it was written, or the drive is full, the new files are deleted and the earlier seal stays. boundvault asks the kernel to read from the drive for this and not from memory, but cannot force it, and a drive can answer from a memory of its own.
 .PP
+\fBNEW KEYS\fR lists the host keys that this computer has not sealed for before; drives that you took off the list do not count, so after a change of your only drive all are new. If one is not of a computer that you added, stop: somebody changed the source folder, and could open the drive.
+.PP
 Do not pull the drive before you see \fBsealed and read back\fR. While \fBseal\fR waits for the passphrase the drive cannot be unmounted.
 .PP
 Without \fB\-\-json\fR, the passphrase is asked for in a window if the desktop has an askpass program, and otherwise in the terminal.
@@ -94,6 +96,8 @@ JSON:
 \fBdrive\fR: \fBid\fR, \fBserial\fR, \fBfs_uuid\fR and \fBname\fR.
 .IP \(bu 3
 \fBbundles\fR: \fBname\fR, \fBhosts\fR and \fBitems\fR (texts for people).
+.IP \(bu 3
+\fBnew_keys\fR: the host keys under \fBNEW KEYS\fR, without this computer\(aqs own. Each has \fBname\fR, the computer it is listed for, and \fBrecipient\fR.
 .IP \(bu 3
 \fBactions\fR: a list of names.
 .IP \(bu 3
@@ -203,7 +207,7 @@ Encrypts the secrets of the source folder with a passphrase. It writes an encryp
 The first time it makes the folder\(aqs key and asks for a new passphrase, twice. \fBWithout the passphrase nobody can read the folder, you neither.\fR Keep a copy that needs neither this computer nor a drive: "Where to keep the passphrase" in \fBboundvault\fR(5).
 .TP
 \fB\-\-delete\-readable\fR
-The second step: ask for the passphrase, compare everything once more, and delete the readable files. If one differs, nothing is deleted. Of a link only the link is deleted, and the file that stays readable is named. What an interrupted \fBsource put\fR left unfinished is deleted too.
+The second step: ask for the passphrase, compare everything once more, and delete the readable files. If one differs, nothing is deleted. Of a link only the link is deleted, and the file that stays readable is named. If a file had another name on the disk (a hard link), that is said too: find it with \fBfind \-samefile\fR before you delete, as its contents stay readable there. What an interrupted \fBsource put\fR left unfinished is deleted too.
 .TP
 \fB\-\-source DIR\fR
 As for \fBseal\fR.
@@ -215,7 +219,7 @@ Backups, snapshots and the free space of the disk can still have the old content
 .PP
 Drives need not be sealed again because of this.
 .PP
-JSON: \fBcreated\fR, true if the folder\(aqs key was made now; \fBencrypted\fR and \fBdeleted\fR, what was done; \fBreadable\fR, the readable files that are still there; \fBremaining\fR, the files to which deleted links pointed.
+JSON: \fBcreated\fR, true if the folder\(aqs key was made now; \fBencrypted\fR and \fBdeleted\fR, what was done; \fBreadable\fR, the readable files that are still there; \fBremaining\fR, the files to which deleted links pointed; \fBlinked\fR, the deleted files that had another name on the disk.
 .SS boundvault source put
 .PP
 .RS 4
@@ -224,7 +228,9 @@ boundvault source put [\-\-replace] [\-\-source DIR] [\-\-json] BUNDLE NAME [FIL
 .fi
 .RE
 .PP
-Stores FILE, or standard input, as the secret NAME of a bundle. In an encrypted source folder it is encrypted, and that needs no passphrase. In another one it is stored readable, and the command says so.
+Stores FILE, or standard input, as the secret NAME of a bundle. In an encrypted source folder it is encrypted. In another one it is stored readable, and the command says so.
+.PP
+The passphrase of an encrypted folder is asked for only the first time that this computer uses the folder, to check that \fBsource.pub\fR belongs to it. After that it is refused if \fBsource.pub\fR is another one, or if \fBsource.key\fR has gone.
 .TP
 \fBBUNDLE\fR
 The name of the bundle.
@@ -253,7 +259,7 @@ boundvault source new\-key [\-\-source DIR] [\-\-json] NAME BUNDLE
 .fi
 .RE
 .PP
-Makes an unlocking key, puts it into a bundle and shows its public half. The private half is encrypted at once and never readable on the disk, so the source folder must be encrypted. Seal the drives that are to bring it afterwards.
+Makes an unlocking key, puts it into a bundle and shows its public half. The private half is encrypted at once and never readable on the disk, so the source folder must be encrypted. The passphrase is asked for as in \fBsource put\fR. Seal the drives that are to bring it afterwards.
 .TP
 \fBNAME\fR
 The name of the key. Computers register their files with it.
@@ -286,7 +292,7 @@ Print JSON.
 .PP
 The exit status tells whether this computer can open what is for it.
 .PP
-JSON: \fBdrive\fR with \fBid\fR, \fBserial\fR and \fBfs_uuid\fR; \fBsigner\fR, \fBsequence\fR and \fBsealed\fR; \fBbundles\fR, each with \fBname\fR, \fBstate\fR, \fBproblem\fR, \fBitems\fR (texts for people) and \fBfiles\fR (where it would put files; also empty when the bundle cannot be opened, so look at \fBstate\fR first); \fBactions\fR, each with \fBname\fR, \fBregistered\fR and \fBerror\fR.
+JSON: \fBdrive\fR with \fBid\fR, \fBserial\fR and \fBfs_uuid\fR; \fBsigner\fR, \fBsequence\fR, \fBolder_than\fR as in \fBstatus\fR, and \fBsealed\fR; \fBbundles\fR, each with \fBname\fR, \fBstate\fR, \fBproblem\fR, \fBitems\fR (texts for people) and \fBfiles\fR (where it would put files; also empty when the bundle cannot be opened, so look at \fBstate\fR first); \fBactions\fR, each with \fBname\fR, \fBregistered\fR and \fBerror\fR.
 .PP
 \fBlocked\fR lists the locked files of this computer whose unlocking key the drive brings: \fBname\fR, \fBdest\fR, \fBstate\fR (\fBok\fR or \fBunusable\fR) and \fBproblem\fR. If a name is missing there, the drive does not bring its key, provided that every bundle for this computer is \fBok\fR.
 .PP
@@ -316,7 +322,7 @@ Do nothing, and say \fBother\-drive\fR, if another drive is mounted there.
 \fB\-\-json\fR
 Print JSON. Needs \fB\-\-wait\fR.
 .PP
-JSON: \fBid\fR, \fBmountpoint\fR, \fBsigner\fR, \fBsequence\fR; \fBbundles\fR as in \fBinspect\fR, without \fBfiles\fR; \fBactions\fR, each with \fBname\fR, \fBregistered\fR, \fBstatus\fR (the program\(aqs exit status, null if none ran or it did not finish) and \fBerror\fR; \fBhooks\fR, each with \fBprogram\fR, \fBstatus\fR and \fBerror\fR; \fBlocked\fR as in \fBinspect\fR; \fBkept\fR as in \fBstatus\fR; \fBtarget\fR, whether systemd knows \fBboundvault.target\fR.
+JSON: \fBid\fR, \fBmountpoint\fR, \fBsigner\fR, \fBsequence\fR and \fBolder_than\fR as in \fBstatus\fR; \fBbundles\fR as in \fBinspect\fR, without \fBfiles\fR; \fBactions\fR, each with \fBname\fR, \fBregistered\fR, \fBstatus\fR (the program\(aqs exit status, null if none ran or it did not finish) and \fBerror\fR; \fBhooks\fR, each with \fBprogram\fR, \fBstatus\fR and \fBerror\fR; \fBlocked\fR as in \fBinspect\fR; \fBkept\fR as in \fBstatus\fR; \fBtarget\fR, whether systemd knows \fBboundvault.target\fR.
 .SS boundvault stop
 .PP
 .RS 4
@@ -457,6 +463,8 @@ JSON:
 \fBready\fR: whether everything was published and the programs ran.
 .IP \(bu 3
 \fBsigner\fR and \fBsequence\fR: who signed it, and the number of the seal.
+.IP \(bu 3
+\fBolder_than\fR: the highest number that this computer has seen on the drive, if it is higher than \fBsequence\fR: somebody put an older seal back. Else null.
 .IP \(bu 3
 \fBsealed_again\fR: whether the drive has another seal now, null if that cannot be told.
 .IP \(bu 3

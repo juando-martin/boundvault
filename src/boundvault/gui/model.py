@@ -133,6 +133,12 @@ def _judge(entry, shown, sealing):
     locked = [(need(f, "name", str), need(f, "state", str), f.get("problem", "")) for f in tables(entry, "locked")]
     kept = tables(entry, "kept")
     published = [len(need(entry, name, list)) for name in ("files", "variables", "ssh_keys")]
+    if entry.get("older_than") is not None and not again:   # else that is out of date
+        before = need(entry, "older_than", int)
+        raise _Seen(WARN, "An older seal than before is on the stick", "seal" if sealing else "stop",
+                    f"It is genuine, but number {before} was on it here before. If you did not put it back "
+                    "yourself, somebody else may have. Sealing it again puts that right. If another "
+                    "computer seals it now, see Security in the manual")
     listed = None
     if sealing:
         listed = _listed(shown, entry.get("id"))
@@ -418,6 +424,9 @@ def sealed_lines(preview):
         lines.append(("Bundle", clean(f"{need(bundle, 'name', str)}, can be opened by {hosts}")))
     for name in need(preview, "actions", list):
         lines.append(("Program", clean(name)))
+    for key in tables(preview, "new_keys") if "new_keys" in preview else ():
+        lines.append(("New key", clean(f"{need(key, 'name', str)}: {need(key, 'recipient', str)}. Not sealed for "
+                                       "before. If you do not know it, do not seal.")))
     return lines or [("", "Nothing: your computers only recognise it.")]
 
 
@@ -442,9 +451,10 @@ def carried(source, name):
     return set(), set()
 
 
-def seal_results(answer, count, names=None):
+def seal_results(answer, count, names=None, shown=()):
     """A headline, and (name, worked, text) for each drive of a seal; `worked` is None if
-    nothing was changed on it. `names`: by mount point."""
+    nothing was changed on it. `names`: by mount point. `shown`: the new host keys that the user
+    saw before; others were added since."""
     each = answer.get("drives") if count > 1 and isinstance(answer.get("drives"), list) else [answer]
     lines = []
     for one in each:
@@ -457,10 +467,13 @@ def seal_results(answer, count, names=None):
         good = one.get("result") == "ok" and type(one.get("sequence")) is int
         if one.get("result") in ("cancelled", "not-done"):
             good = None
-        lines.append((name, good, f"Sealed and read back. Number {one['sequence']}." if good
+        lines.append((name, good, (f"Sealed and read back. Number {one['sequence']}." if good
                       else "Not sealed, because of the other one" if one.get("result") == "not-done"
                       else clean(one.get("error") or one.get("result") or "no answer")
-                      + ("\nLook at it in the list before you use it." if count > 1 and good is False else "")))
+                      + ("\nLook at it in the list before you use it." if count > 1 and good is False else ""))
+                      + "".join(f"\nNEW KEY, added after you looked: {clean(k.get('name'))}: {clean(k.get('recipient'))}. "
+                                "If you do not know it, do not use the stick and check the source folder."
+                                for k in one.get("new_keys") or () if k.get("recipient") not in shown)))
     worked = sum(good is True for _, good, _ in lines)
     if answer.get("result") == "cancelled":
         untouched = all(good is None for _, good, _ in lines)

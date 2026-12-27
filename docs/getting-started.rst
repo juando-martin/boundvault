@@ -38,7 +38,10 @@ make two links, once::
 From its source tree it is ``uv tool install /path/to/boundvault``. You can also run it
 from there without installing it::
 
-   PYTHONPATH=/path/to/boundvault/src python3 -m boundvault version
+   python3 -I /path/to/boundvault/src/boundvault/__main__.py version
+
+Do not use ``python3 -m boundvault`` for that: it looks in the current folder first, and every
+sealed drive has a folder ``boundvault``
 
 1. Make the host key
 --------------------

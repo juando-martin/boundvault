@@ -98,7 +98,7 @@ def host_key(config, wait=None, drive=None):
         source = config.sources[name]
         kind = source.get("type") if isinstance(source, dict) else None
         if kind not in _TYPES:
-            problems.append(f"{name}: type {kind!r} is not supported yet")
+            problems.append(f"{name}: its type is not supported, only {' and '.join(_TYPES)}")
             continue
         while True:
             try:

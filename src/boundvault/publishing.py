@@ -49,10 +49,12 @@ class Publisher:
         self.salt = os.urandom(32)
         self.told = set()           # those of them that were logged
         self.done = set()           # places filled since this arrival
+        self.told_old = set()       # SSH keys whose failed undo was told
         self.told_keys = False      # that the record of the SSH keys is unreadable
         self.failed = False
         self.problems = {}          # bundle -> what could not be published
         self.keys = set()           # SSH keys of this arrival, by their record
+        self.refused = None         # the agent that declined one of our keys
         self.stamps = {}            # place -> which locked file it was published from
 
     # -- the env file and published files (holding the shared lock) -------------
@@ -77,8 +79,9 @@ class Publisher:
                 # No room for a second file. To withdraw matters more than to do it whole, and
                 # a shorter text in the same place needs no room.
                 with open(path, "r+b", buffering=0) as file:
-                    file.write(data)
-                    file.truncate()
+                    # Over all of the old text: if we are killed after it, only empty lines stay.
+                    file.write(data.ljust(os.fstat(file.fileno()).st_size, b"\n"))
+                    file.truncate(len(data))
         else:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(path)
@@ -188,8 +191,8 @@ class Publisher:
             shared.need_keys()
             keys = shared.keys["keys"]
             self.keys.add(name)
-            loaded = agent.has(target, public)
-            if name in keys:
+            loaded, known = agent.has(target, public), name in keys
+            if known:
                 if self.key not in keys[name]["drives"]:
                     keys[name]["drives"].append(self.key)
                     shared.save_keys()
@@ -200,7 +203,17 @@ class Publisher:
                 keys[name] = {"public": public, "agent": target, "drives": [self.key]}
                 shared.save_keys()
             if not loaded:
-                agent.add(target, private)
+                try:
+                    agent.add(target, private)
+                except Refused as exc:
+                    # An agent that is locked, or takes no keys, does not have it from us. The
+                    # user's own may be there, so no later cleanup may look for it.
+                    if not known and isinstance(exc, agent.Declined):
+                        del keys[name]
+                        self.keys.discard(name)
+                        self.refused = target
+                        shared.save_keys()
+                    raise
 
     def publish(self, contents):
         """Apply all items of the opened bundles. One that fails is reported
@@ -262,9 +275,9 @@ class Publisher:
 
     def agent_moved(self):
         """Whether the desktop now uses another SSH agent than the one that has
-        our keys. They are then forgotten here, so that publishing again adds
+        our keys, or that declined one. They are then forgotten here, so that publishing again adds
         them there, and undoing old things removes them from the other."""
-        if not self.keys:
+        if not self.keys and not self.refused:
             return False
         try:
             now = agent.current()
@@ -272,8 +285,10 @@ class Publisher:
             return False
         with self.runtime.shared() as shared:
             keys = shared.keys["keys"]
-            if all(keys[name]["agent"] == now for name in self.keys if name in keys):
+            if self.refused in (None, now) and \
+                    all(keys[name]["agent"] == now for name in self.keys if name in keys):
                 return False
+        self.refused = None
         self.keys = set()
         return True
 
@@ -324,8 +339,9 @@ class Publisher:
             entry["drives"].remove(self.key)
         shared.save_keys()
 
-    def _undo(self, shared, keep=(), keys=()):
-        """Undo everything of this drive but what is named."""
+    def _undo(self, shared, keep=(), keys=(), again=False):
+        """Undo everything of this drive but what is named. `again`: this is tried every few
+        seconds, so do not repeat what was told."""
         clean = True
         places = shared.state["places"]
         for place in reversed([p for p, owner in places.items() if owner == self.key
@@ -348,7 +364,9 @@ class Publisher:
                 self._undo_key(shared, name)
             except (Refused, OSError) as exc:
                 clean = False
-                problem(f"cannot withdraw an SSH key: {exc}")
+                if not (again and name in self.told_old):
+                    problem(f"cannot withdraw an SSH key: {exc}")
+                self.told_old.add(name)
         if shared.unreadable:
             if not self.told_keys:              # this is tried again and again
                 shared.report_keys()
@@ -359,7 +377,7 @@ class Publisher:
         """Undo what an earlier arrival left because its undo failed, or what
         this one could not finish. True when nothing is left of that."""
         with self.runtime.shared() as shared:
-            return self._undo(shared, self.done, self.keys)
+            return self._undo(shared, self.done, self.keys, again=True)
 
     def withdraw(self, reason="stopped", hold=None):
         """Run the due hooks, call `hold`, then undo everything of this drive.

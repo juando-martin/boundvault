@@ -347,7 +347,7 @@ To change to it, in three steps::
 
 ``source`` in ``bundle.toml`` stays ``"rclone.conf"``, without ``.age``. Names of
 computers, drives, bundles and files stay readable. To add or change a secret use
-``boundvault source put``, which needs no passphrase.
+``boundvault source put``, which needs the passphrase only the first time on each computer.
 
 You need the passphrase to seal. If the signing key has the same one, you type it
 once. Choose a good one: whoever has a copy of the folder can try passphrases.
@@ -499,8 +499,14 @@ edit here.
      - The SSH keys (public halves) that boundvault added to an agent.
    * - ``~/.local/state/boundvault/sequences.json``
      - The number of the last seal of each drive.
+   * - ``~/.local/state/boundvault/seen.json``
+     - The highest seal number that each drive had here, to warn of an older one. If you delete
+       it, the warnings end until a higher number was seen.
    * - ``~/.local/state/boundvault/sealed.json``
      - What was last sealed, with digests of the files as they are stored, so that
        ``source show`` can tell which drive must be sealed again.
+   * - ``~/.local/state/boundvault/source-keys.json``
+     - The public key of each encrypted source folder, once the passphrase has shown that it is
+       the right one. Delete it if you begin a folder again in the same place and want it readable.
    * - ``~/.config/systemd/user/boundvault.target``
      - Installed by ``boundvault udevmon install``.

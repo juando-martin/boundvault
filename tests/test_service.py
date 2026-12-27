@@ -285,6 +285,18 @@ class Login(Session):
         self.leave(service)
         self.assertEqual(new_keys(), [])
 
+    def test_key_goes_to_the_agent_that_comes_after_a_locked_one(self):
+        new, new_keys = self.other_agent("new-agent")
+        self.lock_agent("-x")
+        self.manager(f"SSH_AUTH_SOCK={self.box.env['SSH_AUTH_SOCK']}")
+        service = self.up()
+        self.manager(f"SSH_AUTH_SOCK={new}")
+        self.box.wait(lambda: new_keys() == [self.public_blob])
+        self.lock_agent("-X")
+        self.assertEqual(self.box.keys(), [])
+        self.leave(service)
+        self.assertEqual(new_keys(), [])
+
     def test_desktop_is_awaited_for_a_hook_alone(self):
         self.drive([])
         self.seal()

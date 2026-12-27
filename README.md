@@ -14,8 +14,8 @@ Status: early development. Do not rely on it for real credentials.
   real stick since December 2026. Not tried: one stick used by two computers at once.
 - Do not pull the stick before `seal` says that it is sealed. A real stick may
   still be writing from its own memory for a moment: unmount it before you pull it.
-- Not detected: somebody puts an older set of boundvault's files, that you sealed
-  yourself for that stick, back on it.
+- Only a warning, and only on computers that saw a newer one: somebody puts an older set
+  of boundvault's files, that you sealed yourself for that stick, back on it.
 - Use an encrypted disk and encrypted swap, on the sealing computer above all.
   boundvault does not check this.
 

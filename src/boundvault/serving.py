@@ -7,7 +7,7 @@ import signal
 import time
 
 from . import (NotSealed, OtherDrive, Refused, actions, child, config, drive, files, header, keeper, keys,
-               locked, notices, opening, signing, state, watching)
+               locked, notices, opening, seen, signing, state, watching)
 from .desktop import Desktop, for_programs, is_stopping
 from .notices import log, problem
 from .publishing import Publisher
@@ -201,8 +201,12 @@ class Service:
         opened = self._open(ask=True)
         self.raw = opened.raw
         log(f"drive {self.identity}: signed by {opened.signer}, sequence {opened.header.sequence}")
+        older = seen.note(self.settings.state, self.identity, opened.header.sequence)
+        if older:
+            problem(f"drive {self.identity}: {seen.warning(older)}")
         self.report = {"from": fingerprint(opened.raw, self.settings), "signer": opened.signer,
-                       "sequence": opened.header.sequence, "bundles": opening.describe(opened),
+                       "sequence": opened.header.sequence, "older_than": older,
+                       "bundles": opening.describe(opened),
                        "actions": self._look_up_actions(opened.header.actions), "hooks": [],
                        "header": digest(opened.raw), "problem": self.key_problem,
                        "kept": [], "locked": [], "stamps": {}, "done": False, "again": self.again}
@@ -459,7 +463,7 @@ class Service:
             left = shared.state["drives"].get(self.key)
             crashed = shared.state.get("crashed", {}).pop(self.key, None)
             if crashed:
-                shared.save()
+                _save_note(shared)
         why = _why_left(left)
         if (left and why == "recovered") or crashed == self.watch.mount:
             self.reason = "recovered"
@@ -545,6 +549,15 @@ def _take(runtime, key, patience=1):
     return lock
 
 
+def _save_note(shared):
+    """Save what is only about a crash. With a full memory that fails, and the withdrawal
+    matters more."""
+    try:
+        shared.save()
+    except OSError as exc:
+        problem(f"cannot change the note of a crash: {exc.strerror}")
+
+
 def _withdraw_left(runtime, key):
     """What one drive's service left. True too if another one has the drive now."""
     lock = _take(runtime, key)
@@ -576,7 +589,7 @@ def cleanup_drive(settings, key):
         if record and why == "recovered":       # the record may go; the next arrival asks
             with runtime.shared() as shared:
                 shared.state.setdefault("crashed", {})[key] = record["mount"]
-                shared.save()
+                _save_note(shared)
         return Publisher(runtime, key).withdraw(why) and clean
     finally:
         os.close(lock)
@@ -646,7 +659,7 @@ def cleanup(settings, wait=600):
     with runtime.shared() as shared:
         whole = whole and shared.report_keys()
         if shared.state.pop("crashed", None):
-            shared.save()
+            _save_note(shared)
         drives = shared.drives()
     for _ in _stop_services(runtime, drives | runtime.locked_drives(), wait):
         problem("a service does not stop")

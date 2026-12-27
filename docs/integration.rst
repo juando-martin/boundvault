@@ -225,6 +225,10 @@ Calling the commands
        ``sealed_again`` and ``problem`` for each of its drives.
    * - ``seal-in-use``
      - ``in_use`` in ``seal``. Sealing changes nothing in what is published.
+   * - ``seal-new-keys``
+     - ``new_keys`` in ``seal``.
+   * - ``older-seal``
+     - ``older_than`` in ``status``, ``start`` and ``inspect``.
    * - ``source-drive-remove``
      - The step ``drive-remove`` in ``source apply``.
    * - ``expect``

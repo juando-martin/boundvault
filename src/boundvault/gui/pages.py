@@ -91,13 +91,13 @@ class SealPage(Page):
 
     def __init__(self, window, drives):
         super().__init__(window)
-        self.drives, self.previews = drives, []
+        self.drives, self.previews, self.new_keys = drives, [], set()
 
     def begin(self):
         """A dry run of every stick first."""
         self.asking = True
         self.show(label("Checking what will be sealed…", "bv-big"), Gtk.Spinner(active=True, halign=Gtk.Align.START))
-        self.previews = []
+        self.previews, self.new_keys = [], set()
         self.mounts = [watching.mount(place) for place, *_ in self.drives]
         self._check()
 
@@ -112,6 +112,7 @@ class SealPage(Page):
                 if status or model.failed(answer):
                     self.failure(f"{name} cannot be sealed", status, answer, errors, button("Check again", self.begin))
                     return
+                self.new_keys |= {key.get("recipient") for key in answer.get("new_keys") or ()}
                 self.previews.append((model.sealed_lines(answer), answer.get("contents_checked")))
             except model.NotKnown as why:
                 self.failure(f"{name} cannot be sealed", 1, None, str(why))
@@ -170,7 +171,7 @@ class SealPage(Page):
             self._after_failure(status, answer, errors)
             return
         headline, lines = model.seal_results(
-            answer, len(self.drives), {place: name for place, _, name in self.drives})
+            answer, len(self.drives), {place: name for place, _, name in self.drives}, self.new_keys)
         if len(lines) == 1 and not lines[0][1] and answer.get("result") != "cancelled":
             self._after_failure(status, answer, errors)
             return

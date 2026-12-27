@@ -8,7 +8,7 @@ import hmac
 import json
 import os
 
-from . import NotSealed, Refused, agecrypt, child, drive, files, header, opening, rules, signing
+from . import NotSealed, Refused, agecrypt, child, drive, files, header, opening, rules, seen, signing
 
 
 @contextlib.contextmanager
@@ -55,50 +55,75 @@ def records(state):
 
 
 def _record(state, plan, sequence):
-    """Remember this seal; without a sequence, that the last one is unknown."""
+    """Remember this seal; without a sequence, that what is on the drive is unknown. The
+    computers of its last seal are still known ones then (`new_keys`)."""
     known = records(state)
-    known.pop(str(plan.identity), None)
-    if any(b.encrypted for b in plan.bundles):      # earlier versions kept them always
+    old = known.pop(str(plan.identity), None)
+    if old and not sequence:
+        with contextlib.suppress(KeyError, TypeError, AttributeError):
+            known[str(plan.identity)] = {"bundles": {
+                name: {"recipients": one["recipients"]} for name, one in old["bundles"].items()}}
+    if any(b.encrypted or not b.stored for b in plan.bundles):  # earlier versions kept them
         _forget_digests(known)
     if sequence:
         salt = os.urandom(16).hex()
         known[str(plan.identity)] = {
-            "sequence": sequence, "salt": salt, "actions": list(plan.actions),
+            "sequence": sequence, "salt": salt, "safe": True, "actions": list(plan.actions),
             "bundles": {b.name: {"recipients": list(b.recipients),
-                                 "stored": digest(salt, b.stored.encode()),
-                                 **({} if b.encrypted else {"digest": digest(salt, b.packed)})}
+                                 "stored": b.stored and digest(salt, b.stored.encode()),
+                                 **({} if b.encrypted or not b.stored else {"digest": digest(salt, b.packed)})}
                         for b in plan.bundles}}
     files.replace(_records(state), json.dumps(known, indent=1).encode())
 
 
 def _forget_digests(known):
     """No digest of contents stays beside an encrypted source folder: with it a weak secret
-    could be guessed without the folder's passphrase."""
+    could be guessed without the folder's passphrase. Where there is one, the files were
+    readable, so `stored` is one too. A record without `safe` is of an earlier version, which
+    did not see to that."""
     for record in known.values():
         with contextlib.suppress(KeyError, TypeError, AttributeError):
             for one in record["bundles"].values():
-                one.pop("digest", None)
+                if (one.pop("digest", None) is not None or not record.get("safe")) and "stored" in one:
+                    one["stored"] = ""
+            record["safe"] = True
 
 
 def carry_over(state, bundles):
     """After the source folder was encrypted: the files are others, but where the
     contents are those of a drive's last seal, it need not be sealed for that. This is the last
-    use of the digests of the contents. Without one, `stored` is of encrypted files already."""
+    use of the digests of the contents. Without one, `stored` stays only if it is of the files as
+    they are now, all encrypted: any other may be of a file that was readable then."""
     with _sequences(state):
         known = records(state)
         for record in known.values():
             try:
                 for name, old in record["bundles"].items():
-                    if "digest" in old:
-                        same = name in bundles and \
-                            old["digest"] == digest(record["salt"], bundles[name].packed)
-                        old["stored"] = digest(record["salt"], bundles[name].stored.encode()) \
-                            if same else ""
+                    now = digest(record["salt"], bundles[name].stored.encode()) \
+                        if name in bundles else None
+                    same = now and (old["digest"] == digest(record["salt"], bundles[name].packed)
+                                    if "digest" in old else old["stored"] == now)
+                    old.pop("digest", None)
+                    old["stored"] = now if same else ""
+                record["safe"] = True
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue                        # unknown stays unknown
         _forget_digests(known)
         if known:
             files.replace(_records(state), json.dumps(known, indent=1).encode())
+
+
+def new_keys(state, plan, own, listed):
+    """[(name of a computer, age key)] of the plan that are in no record of a seal here of
+    a drive that is still `listed`, nor among `own`, this computer's. Whoever can write to the source folder can add one."""
+    known = set(own)
+    for identity, record in records(state).items():
+        if identity not in listed:
+            continue
+        with contextlib.suppress(KeyError, TypeError, AttributeError):
+            for one in record["bundles"].values():
+                known.update(one["recipients"])
+    return sorted({pair for b in plan.bundles for pair in b.keys if pair[1] not in known})
 
 
 def _present_sequence(top, own, trusted, identity):
@@ -212,7 +237,8 @@ def seal(top, plan, key, state, terminal=True, trusted=b"", passphrase=None,
         if type(known) is not int:
             raise Refused("the recorded sequence number is not valid")
         present = _present_sequence(top, signers, trusted, plan.identity)
-        sequence = max(known, present) + 1
+        before = seen.highest(state, plan.identity)     # so that no computer warns of this seal
+        sequence = max(known, present, before if before < rules.MAX_SEQUENCE // 2 else 0) + 1
         used, bundles, entries = _names_in_use(top), {}, []
         for planned in plan.bundles:
             while True:                     # a name clash is one in 4 billion
@@ -250,4 +276,5 @@ def seal(top, plan, key, state, terminal=True, trusted=b"", passphrase=None,
         if opened.header != new or bad:
             raise Refused("the drive does not read back as written: do not use it, seal it again")
         _record(state, plan, sequence)
+        seen.note(state, plan.identity, sequence)
         return new

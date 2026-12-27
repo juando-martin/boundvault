@@ -7,6 +7,10 @@ import struct
 from . import Refused, child, desktop
 
 
+class Declined(Refused):
+    """The agent answered that it does not take a key."""
+
+
 def _boot():
     with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as file:
         return file.read().strip()
@@ -73,13 +77,56 @@ def public_key(private):
 
 
 def add(agent, private):
-    """Give the agent a private key, through a pipe."""
-    if _add(agent, "-q", "-", data=private)[0]:
-        raise Refused("the SSH agent did not take the key")
+    """Give the agent a private key, through a pipe. Declined if it says no; with any other
+    failure, such as no answer in time, it may have the key."""
+    status, _, error = _add(agent, "-q", "-", data=private)
+    if status:
+        raise (Declined if b"agent refused operation" in error else Refused)(
+            "the SSH agent did not take the key")
 
 
 def remove(agent, public):
-    """Done when the key is no longer there, whatever ssh-add says."""
-    _add(agent, "-q", "-d", "-", data=f"{public}\n".encode())
+    """Done when the key is no longer there. Refused if that cannot be told: a locked agent shows
+    no keys and removes none, but has them all again once it is unlocked."""
+    status, _, _ = _add(agent, "-q", "-d", "-", data=f"{public}\n".encode())
     if has(agent, public):
         raise Refused("the SSH agent did not remove the key")
+    if status and _add(agent, "-L")[0] and not takes_keys(agent):
+        raise Refused("the SSH agent is locked or takes no keys, so the key may still be in it: "
+                      "unlock it (ssh-add -X) or end it, then run 'boundvault cleanup'")
+
+
+# The first test key of RFC 8032, 7.1. Everybody knows it, so it opens nothing.
+_SEED = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+_PUBLIC = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+_REMOVE, _ADD_CONSTRAINED, _SUCCESS, _LIFETIME = 18, 25, 6, 1
+
+
+def takes_keys(agent):
+    """Whether an agent that shows no keys is really empty: only then it takes one. None if it
+    does not answer. Not for a key that was just declined: gpg-agent would ask the user for a
+    passphrase again, now for this one, and keep it. The key is removed at once, and goes by itself after a second if that fails."""
+    path = agent["socket"]
+    def text(data):
+        return struct.pack(">I", len(data)) + data
+    kind = text(b"ssh-ed25519")
+    answer = _ask(path, bytes([_ADD_CONSTRAINED]) + kind + text(_PUBLIC) + text(_SEED + _PUBLIC)
+            + text(b"boundvault: is the agent locked?") + struct.pack(">BI", _LIFETIME, 1))
+    if answer != _SUCCESS:
+        return None if answer is None else False
+    _ask(path, bytes([_REMOVE]) + text(kind + text(_PUBLIC)))
+    return True
+
+
+def _ask(path, message):
+    """The type of the agent's answer, None if there is none."""
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(5)
+            connection.connect(path)
+            connection.sendall(struct.pack(">I", len(message)) + message)
+            with connection.makefile("rb") as answer:
+                head = answer.read(5)
+                return head[4] if len(head) == 5 else None
+    except OSError:
+        return None

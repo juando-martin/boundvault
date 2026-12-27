@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The source folder encrypted at rest (15.3)."""
 import base64
+import concurrent.futures
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import os
@@ -56,6 +58,8 @@ class Encrypted(Commands):
         _, key, public = folder_key()
         self.write(self.root / "source.key", key)
         self.write(self.root / "source.pub", public + b"\n")
+        self.write(self.state / encrypting.CHECKED,     # a passphrase was given here before
+                   json.dumps({os.path.realpath(self.root): public.decode()}))
 
     def encrypted(self):
         """The same, all encrypted."""
@@ -114,7 +118,7 @@ class Migration(Encrypted):
         self.assertEqual(self.asked(), [])
         answer = self.answer("source", "encrypt")
         self.assertEqual(answer, {
-            "result": "ok", "error": "", "created": True, "deleted": [], "remaining": [],
+            "result": "ok", "error": "", "created": True, "deleted": [], "remaining": [], "linked": [],
             "encrypted": ["bundles/cloud/rclone.conf.age"],
             "readable": ["bundles/cloud/rclone.conf"]})
         self.assertIn("needs neither this computer nor a drive", self.asked()[0])
@@ -223,6 +227,23 @@ source = "token"
         self.assertEqual(real.read_bytes(), self.payload)
         self.assertEqual(self.files(), ["bundle.toml", "rclone.conf.age"])
 
+    def test_hard_links(self):
+        self.with_key()
+        os.link(self.cloud / "rclone.conf", self.top / "other name")
+        self.answer("source", "encrypt")
+        answer = self.answer("source", "encrypt", "--delete-readable")
+        self.assertEqual((answer["linked"], answer["remaining"]), (["bundles/cloud/rclone.conf"], []))
+        self.assertEqual(self.files(), ["bundle.toml", "rclone.conf.age"])
+
+    def test_hard_links_that_all_go(self):
+        self.with_key()
+        self.bundle("two", '[[item]]\ntype = "file"\nsource = "t"\ndest = "t"\n', {})
+        os.link(self.cloud / "rclone.conf", self.root / "bundles/two/t")
+        self.host("laptop", ["cloud", "two"])
+        self.answer("source", "encrypt")
+        answer = self.answer("source", "encrypt", "--delete-readable")
+        self.assertEqual((len(answer["deleted"]), answer["linked"]), (2, []))
+
     def test_copies_that_differ(self):
         self.encrypted()
         self.write(self.cloud / "rclone.conf", "another")
@@ -318,9 +339,84 @@ source = "token"
         self.seal()
         self.assertEqual(self.digests(), [])
         left = json.loads(path.read_text())["OTHER:1"]
-        self.assertEqual(left["bundles"]["cloud"]["stored"], known["OTHER:1"]["bundles"]["cloud"]["stored"])
+        self.assertEqual(left["bundles"]["cloud"]["stored"], "")   # of a file that was readable
         self.put("cloud", "rclone.conf", "--replace", data=b"[new]\n")
         self.assertEqual(self.drive_state(), (True, ["contents of bundle cloud changed"]))
+
+    def guesses(self, bundle, readable):
+        """Whether sealed.json tells that the payloads were these, for a thief of the disk."""
+        folder = self.root / "bundles" / bundle
+
+        def sha(data):
+            return hashlib.sha256(data).digest()
+        names = {p.name.removesuffix(".age") for p in folder.iterdir()} - {"bundle.toml"}
+        stored = hashlib.sha256(sha((folder / "bundle.toml").read_bytes()))
+        for name in sorted(names):
+            stored.update(sha(name.encode()) + sha(
+                readable[name] if name in readable else (folder / f"{name}.age").read_bytes()))
+        return any(r["bundles"][bundle]["stored"] == sealing.digest(r["salt"], stored.hexdigest().encode())
+                   for r in json.loads((self.state / "sealed.json").read_text()).values()
+                   if bundle in r["bundles"])
+
+    def test_nothing_tells_what_was_readable_beside_encrypted_ones(self):
+        self.encrypted()
+        self.bundle("cloud", """
+[[item]]
+type = "file"
+source = "rclone.conf"
+dest = "rclone.conf"
+[[item]]
+type = "env"
+name = "PIN"
+source = "pin"
+""", {"pin": b"7391"})
+        self.store("cloud", "rclone.conf", self.payload)
+        self.seal()
+        self.assertFalse(self.guesses("cloud", {"pin": b"7391"}))
+        self.assertEqual(self.drive_state(), (None, []))
+        # The record of an earlier version, which told it, goes with the next `source encrypt`.
+        path = self.state / "sealed.json"
+        known = json.loads(path.read_text())
+        [record] = known.values()
+        plain = hashlib.sha256(hashlib.sha256((self.cloud / "bundle.toml").read_bytes()).digest())
+        for name, raw in (("pin", b"7391"), ("rclone.conf", (self.cloud / "rclone.conf.age").read_bytes())):
+            plain.update(hashlib.sha256(name.encode()).digest() + hashlib.sha256(raw).digest())
+        record["bundles"]["cloud"]["stored"] = sealing.digest(record["salt"], plain.hexdigest().encode())
+        self.write(path, json.dumps(known))
+        self.assertTrue(self.guesses("cloud", {"pin": b"7391"}))
+        self.answer("source", "encrypt")
+        self.assertFalse(self.guesses("cloud", {"pin": b"7391"}))
+        self.answer("source", "encrypt", "--delete-readable")
+        self.assertEqual(self.drive_state(), (True, ["contents of bundle cloud changed"]))
+        self.seal()
+        self.assertEqual(self.drive_state(), (False, []))
+
+    def test_seal_clears_what_an_earlier_version_kept_of_other_drives(self):
+        """Also where nothing shows that it was of readable files."""
+        self.encrypted()
+        self.seal()
+        path = self.state / "sealed.json"
+        known = json.loads(path.read_text())
+        old = json.loads(json.dumps(next(iter(known.values()))))
+        old.pop("safe", None)
+        self.write(path, json.dumps({**known, "OTHER:1": old}))
+        self.seal()
+        left = json.loads(path.read_text())
+        self.assertEqual(left.pop("OTHER:1")["bundles"]["cloud"]["stored"], "")
+        self.assertNotEqual(next(iter(left.values()))["bundles"]["cloud"]["stored"], "")
+        again = json.loads(path.read_text())
+        again["OTHER:1"] = next(iter(left.values()))        # one of this version stays
+        self.write(path, json.dumps(again))
+        self.seal()
+        self.assertNotEqual(json.loads(path.read_text())["OTHER:1"]["bundles"]["cloud"]["stored"], "")
+
+    def test_nothing_tells_what_was_readable_in_a_bundle_of_its_own(self):
+        self.encrypted()
+        self.bundle("pins", '[[item]]\ntype = "env"\nname = "PIN"\nsource = "pin"\n', {"pin": b"7391"})
+        self.host("laptop", ["cloud", "pins"])
+        self.drive(["pins"])
+        self.seal()
+        self.assertEqual((self.digests(), self.guesses("pins", {"pin": b"7391"})), ([], False))
 
     def test_changed_since_the_seal_stays_so(self):
         self.seal()
@@ -624,6 +720,132 @@ class Put(Encrypted):
             else:
                 self.answer("source", "new-key", "box", "cloud", expected=1, result="failed")
             self.assertEqual((self.cloud / f"{name}.age").read_bytes(), b"mine")
+
+    def swap(self):
+        """Another public half in the folder, as whoever can write to it could put there."""
+        self.write(self.root / "source.pub", self.age_key("somebody") + "\n")
+
+    def test_swapped_public_half(self):
+        self.encrypted()
+        self.swap()
+        answer = self.put("cloud", "rclone.conf", "--replace", data=b"new", expected=1, result="failed")
+        self.assertIn("not the key that was there before", answer["error"])
+        self.answer("source", "new-key", "keepass", "unlock", expected=1, result="failed")
+        self.assertEqual((self.asked(), self.content()), ([], self.payload))
+
+    def test_computer_that_was_added(self):
+        """`seal` names the keys that it has not sealed for, until it has."""
+        own = self.age_key("own")
+        config = self.config / "config.toml"
+        config.write_text(re.sub("recipients = .*", f'recipients = ["{own}"]', config.read_text()))
+        self.host("laptop", ["cloud"], [own])
+        self.assertEqual(self.answer("seal", self.mount)["new_keys"], [])
+        added = self.age_key("added")
+        self.host("laptop", ["cloud"], [own, added])
+        expected = [{"name": "laptop", "recipient": added}]
+        self.assertEqual(self.answer("seal", self.mount, "--dry-run")["new_keys"], expected)
+        self.assertIn(f"laptop: {added}", self.run_cli("seal", self.mount, "--dry-run")[1])
+        self.assertEqual(self.answer("seal", self.mount)["new_keys"], expected)
+        self.assertEqual(self.answer("seal", self.mount)["new_keys"], [])
+        self.assertNotIn("NEW KEYS", self.run_cli("seal", self.mount)[1])
+
+    def test_seal_that_failed_makes_no_computer_new(self):
+        laptop = self.age_key("laptop")
+        self.host("laptop", ["cloud"], [laptop])
+        self.seal()
+        with mock.patch.object(sealing, "_write", side_effect=OSError(28, "full")):
+            for _ in range(2):
+                self.answer("seal", self.mount, expected=1, result="failed")
+        record, = json.loads((self.state / "sealed.json").read_text()).values()
+        self.assertEqual(record, {"bundles": {"cloud": {"recipients": record["bundles"]["cloud"]["recipients"]}}})
+        added = self.age_key("added")
+        self.host("printer", ["cloud"], [added])
+        self.assertEqual([k["name"] for k in self.answer("seal", self.mount)["new_keys"]], ["printer"])
+
+    def test_computer_added_while_the_passphrase_is_asked(self):
+        """After the new keys were shown: it must not get in unseen."""
+        self.encrypted()
+        path, added = self.root / "hosts/laptop.toml", self.age_key("added")
+        script = (self.bin / "askpass").read_text().partition("\n")[2]
+        self.script("askpass", f"""sed -i 's/^recipients = \\[/&"{added}", /' {path}\n{script}""")
+        answer = self.answer("seal", self.mount, expected=1, result="failed")
+        self.assertIn(added, path.read_text())
+        self.assertIn("changed meanwhile", answer["error"])
+        self.assertFalse((self.mount / "boundvault/header").exists())
+
+    def test_folder_that_is_new_here(self):
+        """Brought back from a copy: the passphrase tells once whether the key is right."""
+        self.encrypted()
+        (self.state / encrypting.CHECKED).unlink()
+        self.put("cloud", "rclone.conf", "--replace", data=b"new")
+        self.put("cloud", "rclone.conf", "--replace", data=b"newer")
+        self.assertEqual(len(self.asked()), 1)
+        self.assertRegex(self.asked()[0], r"^boundvault: passphrase of the source folder (/.+), (to [^,]+):$")
+        self.assertEqual(self.content(), b"newer")
+        (self.state / encrypting.CHECKED).unlink()
+        self.swap()
+        self.put("cloud", "rclone.conf", "--replace", data=b"last", expected=1, result="failed")
+        self.assertEqual(self.content(), b"newer")
+
+    def test_public_half_swapped_back_while_the_passphrase_is_asked(self):
+        self.encrypted()
+        (self.state / encrypting.CHECKED).unlink()
+        shutil.copy(self.root / "source.pub", self.top / "good.pub")
+        self.swap()
+        script = (self.bin / "askpass").read_text().partition("\n")[2]
+        self.script("askpass", f"cp {self.top}/good.pub {self.root}/source.pub\n{script}")
+        self.put("cloud", "rclone.conf", "--replace", data=b"new")
+        self.assertEqual(self.content(), b"new")        # opens with the folder's key
+
+    def test_computer_that_was_removed_and_put_back(self):
+        """The record of a drive that is not listed any more does not make its key a known one."""
+        gone = self.age_key("gone")
+        self.host("old", ["cloud"], [gone])
+        self.seal()
+        path = self.state / "sealed.json"
+        known = json.loads(path.read_text())
+        self.write(path, json.dumps({**known, "LOST:1": next(iter(known.values()))}))
+        (self.root / "hosts/old.toml").unlink()
+        self.seal()
+        self.host("printer", ["cloud"], [gone])
+        self.assertEqual(self.answer("seal", self.mount, "--dry-run")["new_keys"],
+                         [{"name": "printer", "recipient": gone}])
+
+    def test_seal_checks_it_too(self):
+        self.encrypted()
+        (self.state / encrypting.CHECKED).unlink()
+        self.seal()
+        self.windows(WORDS)
+        self.put("cloud", "rclone.conf", "--replace", data=b"new")
+        self.assertEqual(self.asked(), [])
+
+    def test_key_that_has_gone(self):
+        """Never readable in a folder that was encrypted."""
+        self.encrypted()
+        for gone in ("source.key", "source.pub"):
+            (self.root / gone).unlink()
+            answer = self.put("cloud", "rclone.conf", "--replace", data=b"new", expected=1, result="failed")
+            self.assertIn("source.key is missing", answer["error"])
+            self.assertIn(encrypting.CHECKED, answer["error"])      # how to begin again
+        (self.state / encrypting.CHECKED).unlink()                  # a computer that does not know it
+        self.put("cloud", "rclone.conf", data=b"new", expected=1, result="failed")
+        self.assertEqual(self.files(), ["bundle.toml", "rclone.conf.age"])
+        self.bundle("other", '[[item]]\ntype = "env"\nname = "TOKEN"\nsource = "token"\n', {})
+        answer = self.put("other", "token", data=b"new", expected=1, result="failed")   # another tells
+        self.assertIn(str(self.cloud / "rclone.conf.age"), answer["error"])
+        self.assertIn("source.key is missing", answer["error"])
+        self.assertFalse((self.root / "bundles/other/token").exists())
+        answer = self.answer("source", "new-key", "keepass", "unlock", expected=1, result="failed")
+        self.assertIn("source.key is missing", answer["error"])
+
+    def test_two_processes_remember_their_folders(self):
+        folders = [str(self.top / f"folder{n}") for n in range(6)]
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            for _ in range(5):
+                list(pool.map(lambda f: encrypting._remember(f, str(self.state), "age1x"), folders))
+                known = json.loads((self.state / encrypting.CHECKED).read_text())
+                self.assertEqual(sorted(known), folders)
+                (self.state / encrypting.CHECKED).unlink()
 
     def test_readable_folder_stays_so(self):
         answer = self.put("cloud", "rclone.conf", "--replace", data=b"new")

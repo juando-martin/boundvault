@@ -127,9 +127,10 @@ def load():
         raise Refused("[source] must hold tables such as [source.file]")
     config.sources = sources
     config.identity = tuple(rules.array(host.get("identity", []), "[host] identity", 0, 16))
-    for name in config.identity:
+    for number, name in enumerate(config.identity, 1):
         if not isinstance(name, str) or name not in sources:
-            raise Refused(f"[host] identity names {name!r}, but there is no such [source]")
+            raise Refused(f"[host] identity: there is no [source.NAME] for name {number}. It takes "
+                          "names of sources, never the key itself")
     config.hooks = tuple(_hook(h) for h in rules.array(data.get("hook", []), "[[hook]]", 0, 100))
     seal = rules.table(data.get("seal", {}), "[seal]", (), ("source", "key"))
     if "source" in seal:

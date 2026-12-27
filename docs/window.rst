@@ -44,6 +44,9 @@ Each stick has a sign, a sentence and at most one button, the next useful step:
    * - What is on the stick is not what is in use
      - It was sealed while it was in. **Read it again** looks first whether the new
        contents can be trusted.
+   * - An older seal than before is on the stick
+     - This computer has seen a newer one on it. It is used all the same. If you did not put
+       the older one back, somebody else may have: **Seal** it again.
    * - Nothing is sealed on the stick any more
      - Its folder ``boundvault`` was deleted while it was in use. What it brought stays until
        you press **Stop using** or pull it. If you gave it up, take it off the list (below).
